@@ -3,7 +3,10 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import random
 import re
+import time
+from collections import deque
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -234,10 +237,70 @@ def _extract_json_text(raw: str) -> str:
     return text
 
 
+_RETRYABLE_LLM_CODES = {408, 429, 500, 502, 503, 504}
+_RETRY_DELAY_RE = re.compile(
+    r"(?:retry\s+in\s+|retryDelay['\"]?\s*[:=]\s*['\"]?)(\d+(?:\.\d+)?)s",
+    re.IGNORECASE,
+)
+
+
+def _is_retryable_llm_error(exc: Exception) -> bool:
+    code = getattr(exc, "code", None)
+    if isinstance(code, int) and code in _RETRYABLE_LLM_CODES:
+        return True
+    return isinstance(exc, (TimeoutError, ConnectionError))
+
+
+def _extract_retry_delay_seconds(exc: Exception) -> float | None:
+    match = _RETRY_DELAY_RE.search(str(exc))
+    if not match:
+        return None
+    delay = float(match.group(1))
+    # Add a small safety buffer on multi-second API cooldowns so we don't wake early.
+    if delay >= 1.0:
+        delay += 0.5
+    return min(max(delay, 0.01), 65.0)
+
+
+class _AsyncRPMLimiter:
+    """Sliding-window RPM limiter matching the TMS client's rate-limiting pattern."""
+
+    def __init__(self, max_requests: int = 12, window_seconds: float = 60.0):
+        self.max_requests = max_requests
+        self.window_seconds = window_seconds
+        self._hits: deque[float] = deque()
+        self._lock = asyncio.Lock()
+
+    async def acquire(self) -> None:
+        if self.max_requests <= 0:
+            return
+        async with self._lock:
+            while True:
+                now = time.monotonic()
+                while self._hits and (now - self._hits[0]) >= self.window_seconds:
+                    self._hits.popleft()
+                if len(self._hits) < self.max_requests:
+                    self._hits.append(now)
+                    return
+                wait_for = self.window_seconds - (now - self._hits[0]) + 0.05
+                await asyncio.sleep(max(wait_for, 0.05))
+
+
 class GeminiLLMClient:
-    def __init__(self, api_key: str, model: str):
+    def __init__(
+        self,
+        api_key: str,
+        model: str,
+        *,
+        rpm_limit: int = 12,
+        max_retries: int = 4,
+        base_backoff: float = 1.5,
+    ):
         self.api_key = api_key
         self.model = model
+        self.max_retries = max_retries
+        self.base_backoff = base_backoff
+        self._limiter = _AsyncRPMLimiter(max_requests=rpm_limit, window_seconds=60.0)
         self._client = genai.Client(api_key=api_key) if api_key else None
 
     def _call_sync(self, system_prompt: str, user_prompt: str) -> tuple[str, int, int]:
@@ -257,6 +320,30 @@ class GeminiLLMClient:
         c_tok = int(getattr(usage, "candidates_token_count", 0) or 0)
         return resp.text or "{}", p_tok, c_tok
 
+    async def _generate_with_retry(self, system_prompt: str, user_prompt: str) -> tuple[str, int, int]:
+        for attempt in range(self.max_retries + 1):
+            await self._limiter.acquire()
+            try:
+                return await asyncio.to_thread(self._call_sync, system_prompt, user_prompt)
+            except Exception as exc:
+                if not _is_retryable_llm_error(exc) or attempt == self.max_retries:
+                    raise
+                hinted = _extract_retry_delay_seconds(exc)
+                delay = (
+                    hinted
+                    if hinted is not None
+                    else min(self.base_backoff * (2 ** attempt) + random.uniform(0.05, 0.3), 30.0)
+                )
+                logger.warning(
+                    "Gemini transient error (attempt %d/%d, code=%s); retrying in %.2fs",
+                    attempt + 1,
+                    self.max_retries,
+                    getattr(exc, "code", type(exc).__name__),
+                    delay,
+                )
+                await asyncio.sleep(delay)
+        raise RuntimeError("Unreachable Gemini retry state")
+
     async def decide(self, system_prompt: str, user_prompt: str) -> LLMResult:
         total_p = 0
         total_c = 0
@@ -264,9 +351,7 @@ class GeminiLLMClient:
         current_prompt = user_prompt
 
         for attempt in range(2):
-            raw, p_tok, c_tok = await asyncio.to_thread(
-                self._call_sync, system_prompt, current_prompt
-            )
+            raw, p_tok, c_tok = await self._generate_with_retry(system_prompt, current_prompt)
             total_p += p_tok
             total_c += c_tok
             try:

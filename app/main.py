@@ -81,7 +81,9 @@ def create_app(
         application.state.settings = cfg
         application.state.tms = tms_client or DelliveryTMSClient(base_url=cfg.tms_base_url)
         application.state.llm = llm_client or GeminiLLMClient(
-            api_key=cfg.gemini_api_key, model=cfg.gemini_model
+            api_key=cfg.gemini_api_key,
+            model=cfg.gemini_model,
+            rpm_limit=cfg.gemini_rpm_limit,
         )
         yield
         if owns_tms:

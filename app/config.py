@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     llm_provider: str = "gemini"
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.5-flash-lite"
+    gemini_rpm_limit: int = 12
 
     # Approximate token pricing used only for G1 cost estimation (override in .env).
     llm_input_cost_per_1m_usd: float = 0.10
