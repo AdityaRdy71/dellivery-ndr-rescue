@@ -203,13 +203,16 @@ class DelliveryTMSClient:
         api_key: str,
         status: Literal["open", "closed"] = "open",
         per_page: int = 50,
+        max_pages: int | None = None,
     ) -> list[dict[str, Any]]:
-        """Walk all pages until `next_page` is null/None."""
+        """Walk pages until `next_page` is null/None (or `max_pages` is reached)."""
         all_items: list[dict[str, Any]] = []
         page: int | str | None = 1
         seen_pages: set[int | str] = set()
 
         while page is not None and page not in seen_pages:
+            if max_pages is not None and len(seen_pages) >= max_pages:
+                break
             seen_pages.add(page)
             data = await self._request(
                 "GET",

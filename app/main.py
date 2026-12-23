@@ -16,6 +16,7 @@ from app.agent import (
 )
 from app.config import Settings, get_settings
 from app.db import Conversation, get_db, init_db
+from app.ops_routes import router as ops_router
 from app.safety import safe_log
 from app.tms_client import DelliveryTMSClient, TMSError
 
@@ -170,6 +171,7 @@ def create_app(
         conv, replies = start_conversation(db, ndr_data=ndr_data, eval_mode=False)
         return {"conversation_id": conv.id, "started": bool(replies)}
 
+    application.include_router(ops_router)
     return application
 
 
