@@ -153,3 +153,21 @@ def test_sync_takeover_reminder_metrics_and_brand_config():
         brands = client.get("/api/brands").json()["items"]
         assert brands[0]["brand"] == "Wakefit"
         assert brands[0]["allowed_actions"] == ["reattempt", "address_update"]
+
+
+def test_html_ui_pages_render():
+    app = _setup_app()
+    with TestClient(app) as client:
+        ops_page = client.get("/")
+        assert ops_page.status_code == 200
+        assert "Dellivery NDR Rescue" in ops_page.text
+
+        # Missing chat returns 404
+        assert client.get("/chat/does-not-exist").status_code == 404
+
+        # Sync one NDR and render its WhatsApp customer chat
+        client.post("/api/ops/sync?max_pages=1&limit=1")
+        cid = client.get("/api/ops/conversations").json()["items"][0]["id"]
+        chat_page = client.get(f"/chat/{cid}")
+        assert chat_page.status_code == 200
+        assert cid in chat_page.text

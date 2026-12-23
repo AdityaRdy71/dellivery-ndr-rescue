@@ -4,7 +4,11 @@ from datetime import datetime
 from statistics import median
 from typing import Any
 
+from pathlib import Path
+
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse
+from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
@@ -28,6 +32,7 @@ from app.safety import mask_for_logs
 from app.tms_client import DelliveryTMSClient, TMSError
 
 router = APIRouter()
+TEMPLATES = Jinja2Templates(directory=str(Path(__file__).resolve().parent / "templates"))
 
 RESCUED_OUTCOMES = {"reattempt", "address_update", "prepaid"}
 RESOLVED_STATUSES = {"resolved", "opted_out", "closed_politely"}
@@ -531,3 +536,27 @@ async def send_customer_chat_message(
         api_key=api_key,
     )
     return {"status": conv.status, "messages": [{"text": r} for r in replies]}
+
+
+# --- HTML UI Screens (M5 Ops Console + WhatsApp-Style Customer Chat) ---
+
+
+@router.get("/", response_class=HTMLResponse)
+def ops_console_page(request: Request):
+    return TEMPLATES.TemplateResponse(request=request, name="ops.html", context={})
+
+
+@router.get("/chat/{conversation_id}", response_class=HTMLResponse)
+def customer_chat_page(
+    conversation_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    conv = db.get(Conversation, conversation_id)
+    if not conv:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    return TEMPLATES.TemplateResponse(
+        request=request,
+        name="chat.html",
+        context={"conversation_id": conv.id, "awb": conv.awb, "brand": conv.brand},
+    )

@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dellivery NDR Rescue — Ops Console</title>
+  <style>
+    :root {
+      --bg: #0f172a; --panel: #111c34; --card: #172542; --border: #253659;
+      --text: #e2e8f0; --muted: #94a3b8; --accent: #10b981; --accent2: #3b82f6;
+      --warn: #f59e0b; --danger: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); height: 100vh; display: flex; flex-direction: column; }
+    header { display: flex; align-items: center; justify-content: space-between; padding: 12px 18px; border-bottom: 1px solid var(--border); background: var(--panel); gap: 12px; }
+    header h1 { margin: 0; font-size: 16px; letter-spacing: 0.2px; }
+    .sub { font-size: 12px; color: var(--muted); }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    button { background: var(--card); color: var(--text); border: 1px solid var(--border); padding: 7px 12px; border-radius: 6px; font-size: 12px; cursor: pointer; font-weight: 500; }
+    button:hover { border-color: var(--accent2); }
+    button.primary { background: var(--accent); color: #052e16; border-color: var(--accent); font-weight: 600; }
+    button.blue { background: var(--accent2); color: #fff; border-color: var(--accent2); }
+    button.warn { background: var(--warn); color: #1f1300; border-color: var(--warn); font-weight: 600; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    .kpis { display: grid; grid-template-columns: repeat(6, minmax(110px, 1fr)); gap: 10px; padding: 10px 18px; border-bottom: 1px solid var(--border); background: #0c1426; }
+    .kpi { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; }
+    .kpi .label { font-size: 11px; color: var(--muted); text-transform: uppercase; }
+    .kpi .val { font-size: 18px; font-weight: 700; margin-top: 2px; }
+    .ok { color: var(--accent); }
+    .bad { color: var(--danger); }
+
+    .workspace { flex: 1; display: grid; grid-template-columns: 320px 1fr 330px; min-height: 0; }
+    .col { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); }
+    .col:last-child { border-right: none; }
+    .filters { padding: 10px; border-bottom: 1px solid var(--border); display: grid; grid-template-columns: 1fr 1fr; gap: 6px; background: var(--panel); }
+    .filters input, .filters select { background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 5px; padding: 6px 8px; font-size: 12px; }
+    .filters input { grid-column: span 2; }
+    .list { flex: 1; overflow-y: auto; }
+    .item { padding: 10px 12px; border-bottom: 1px solid var(--border); cursor: pointer; }
+    .item:hover { background: var(--card); }
+    .item.active { background: #1e3358; border-left: 3px solid var(--accent); }
+    .item-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
+    .item-meta { font-size: 11px; color: var(--muted); margin-top: 3px; display: flex; justify-content: space-between; gap: 6px; }
+    .badge { font-size: 10px; padding: 2px 6px; border-radius: 999px; background: var(--card); border: 1px solid var(--border); text-transform: uppercase; }
+    .b-resolved { background: #064e3b; color: #6ee7b7; border-color: #059669; }
+    .b-escalated { background: #78350f; color: #fde68a; border-color: #d97706; }
+    .b-opted_out, .b-closed_politely { background: #7f1d1d; color: #fecaca; border-color: #dc2626; }
+    .b-open, .b-awaiting_confirmation { background: #1e3a8a; color: #bfdbfe; border-color: #2563eb; }
+
+    .chat-head { padding: 10px 14px; border-bottom: 1px solid var(--border); background: var(--panel); display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .chat-body { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px; background: #0b1222; }
+    .msg { max-width: 78%; padding: 9px 12px; border-radius: 10px; font-size: 13px; line-height: 1.4; }
+    .msg.customer { align-self: flex-start; background: #1e293b; border: 1px solid var(--border); }
+    .msg.agent { align-self: flex-end; background: #064e3b; border: 1px solid #047857; }
+    .msg.human_ops { align-self: flex-end; background: #1e3a8a; border: 1px solid #2563eb; }
+    .msg.system { align-self: center; background: transparent; color: var(--muted); font-size: 11px; border: 1px dashed var(--border); }
+    .msg-meta { font-size: 10px; color: #cbd5e1; opacity: 0.8; margin-top: 4px; display: flex; gap: 6px; flex-wrap: wrap; }
+    .chat-foot { padding: 10px 12px; border-top: 1px solid var(--border); background: var(--panel); display: flex; gap: 8px; }
+    .chat-foot input { flex: 1; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; font-size: 13px; }
+
+    .side { padding: 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; background: var(--panel); }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 10px; }
+    .card h3 { margin: 0 0 8px 0; font-size: 12px; text-transform: uppercase; color: var(--muted); }
+    .kv { font-size: 12px; display: grid; grid-template-columns: 95px 1fr; gap: 4px 8px; }
+    .kv .k { color: var(--muted); }
+    .tl-item { border-left: 2px solid var(--accent2); padding: 2px 0 8px 10px; margin-left: 4px; font-size: 12px; }
+    .tl-type { font-weight: 600; font-size: 11px; color: #93c5fd; }
+    .tl-time { font-size: 10px; color: var(--muted); }
+    .empty { padding: 24px; text-align: center; color: var(--muted); font-size: 13px; }
+
+    dialog { background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 10px; padding: 18px; width: 420px; max-width: 92vw; }
+    dialog::backdrop { background: rgba(0, 0, 0, 0.65); }
+    .field { margin-bottom: 10px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+    .field input, .field select { background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 7px 9px; font-size: 13px; }
+    .toast { position: fixed; bottom: 16px; right: 16px; background: #1e293b; border: 1px solid var(--accent); color: var(--text); padding: 9px 14px; border-radius: 8px; font-size: 12px; display: none; z-index: 50; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Dellivery NDR Rescue — Gurugram Ops Console</h1>
+      <div class="sub">Multilingual WhatsApp NDR agent · Idempotent TMS write-back · PII-safe audit trail</div>
+    </div>
+    <div class="actions">
+      <button class="primary" onclick="openDemoModal()">+ New Demo Chat</button>
+      <button class="blue" id="syncBtn" onclick="syncFromTMS()">Sync from TMS</button>
+      <button onclick="openBrandModal()">Brand Configs (G2)</button>
+      <button onclick="refreshAll()">Refresh</button>
+    </div>
+  </header>
+
+  <section class="kpis">
+    <div class="kpi"><div class="label">Contacted</div><div class="val" id="k-contacted">0</div></div>
+    <div class="kpi"><div class="label">Resolved</div><div class="val" id="k-resolved">0</div></div>
+    <div class="kpi"><div class="label">Rescued %</div><div class="val ok" id="k-rescued">0%</div></div>
+    <div class="kpi"><div class="label">Escalated / RTO</div><div class="val" id="k-esc">0 / 0</div></div>
+    <div class="kpi"><div class="label">Median TTR</div><div class="val" id="k-ttr">—</div></div>
+    <div class="kpi"><div class="label">Cost / Rescued (≤₹10)</div><div class="val ok" id="k-cost">₹0.00</div></div>
+  </section>
+
+  <main class="workspace">
+    <aside class="col">
+      <div class="filters">
+        <input id="f-search" placeholder="Search AWB, brand, or customer..." oninput="loadList()" />
+        <select id="f-status" onchange="loadList()">
+          <option value="">All Status</option>
+          <option value="open">Open</option>
+          <option value="awaiting_confirmation">Awaiting Confirm</option>
+          <option value="resolved">Resolved</option>
+          <option value="escalated">Escalated</option>
+          <option value="opted_out">Opted Out</option>
+          <option value="closed_politely">Closed Politely</option>
+        </select>
+        <select id="f-reason" onchange="loadList()">
+          <option value="">All Reasons</option>
+          <option value="CUSTOMER_NOT_REACHABLE">Not Reachable</option>
+          <option value="ADDRESS_ISSUE">Address Issue</option>
+          <option value="FUTURE_DELIVERY_REQUESTED">Future Delivery</option>
+          <option value="COD_NOT_READY">COD Not Ready</option>
+          <option value="CUSTOMER_REFUSED">Refused</option>
+        </select>
+        <select id="f-lang" onchange="loadList()" style="grid-column: span 2;">
+          <option value="">All Languages</option>
+          <option value="en">English (en)</option>
+          <option value="hinglish">Hinglish</option>
+          <option value="hi">Hindi (hi)</option>
+          <option value="ta">Tamil (ta)</option>
+        </select>
+      </div>
+      <div class="list" id="conv-list"><div class="empty">No conversations yet. Click "+ New Demo Chat" or "Sync from TMS".</div></div>
+    </aside>
+
+    <section class="col">
+      <div class="chat-head" id="chat-head">
+        <div><strong id="c-title">Select a conversation</strong> <span class="sub" id="c-sub"></span></div>
+        <div class="actions">
+          <button id="btn-open-chat" disabled onclick="openCustomerChat()">Open Customer Chat ↗</button>
+          <button id="btn-remind" disabled onclick="sendReminder()">Send Reminder</button>
+          <button id="btn-takeover" disabled onclick="toggleTakeover()">Human Takeover: OFF</button>
+        </div>
+      </div>
+      <div class="chat-body" id="chat-body"><div class="empty">Pick an NDR on the left to inspect its thread, take over, or view its TMS write timeline.</div></div>
+      <form class="chat-foot" onsubmit="sendOpsReply(event)">
+        <input id="ops-input" placeholder="Send manual ops reply (auto-enables Human Takeover)..." disabled />
+        <button class="blue" id="ops-send" type="submit" disabled>Send as Ops</button>
+      </form>
+    </section>
+
+    <aside class="col side">
+      <div class="card">
+        <h3>Shipment Details</h3>
+        <div class="kv" id="ship-kv"><div class="sub" style="grid-column:span 2;">No shipment selected.</div></div>
+      </div>
+      <div class="card">
+        <h3>TMS Write-Back Ledger (Idempotent)</h3>
+        <div id="writes-box" class="sub">No writes yet.</div>
+      </div>
+      <div class="card">
+        <h3>Per-Shipment Audit Timeline</h3>
+        <div id="timeline-box" class="sub">No events yet.</div>
+      </div>
+    </aside>
+  </main>
+
+  <dialog id="demo-dialog">
+    <h3 style="margin-top:0;">Spawn Live Sandbox NDR &amp; Open Chat</h3>
+    <form onsubmit="createDemoChat(event)">
+      <div class="field"><label>Customer Name</label><input id="d-name" value="Rohan Verma" required /></div>
+      <div class="field">
+        <label>Failure Reason</label>
+        <select id="d-reason">
+          <option value="CUSTOMER_NOT_REACHABLE">CUSTOMER_NOT_REACHABLE</option>
+          <option value="ADDRESS_ISSUE">ADDRESS_ISSUE</option>
+          <option value="COD_NOT_READY">COD_NOT_READY</option>
+          <option value="CUSTOMER_REFUSED">CUSTOMER_REFUSED</option>
+          <option value="FUTURE_DELIVERY_REQUESTED">FUTURE_DELIVERY_REQUESTED</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>Preferred Language</label>
+        <select id="d-lang">
+          <option value="hinglish">Hinglish</option>
+          <option value="en">English</option>
+          <option value="hi">Hindi (हिन्दी)</option>
+          <option value="ta">Tamil (தமிழ்)</option>
+        </select>
+      </div>
+      <div class="actions" style="justify-content:flex-end; margin-top:12px;">
+        <button type="button" onclick="document.getElementById('demo-dialog').close()">Cancel</button>
+        <button class="primary" type="submit" id="d-submit">Create &amp; Open Chat</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="brand-dialog">
+    <h3 style="margin-top:0;">Per-Brand Config (G2)</h3>
+    <form onsubmit="saveBrandConfig(event)">
+      <div class="field"><label>Brand Name</label><input id="b-name" value="Wakefit" required /></div>
+      <div class="field"><label>Tone</label><input id="b-tone" value="warm, polite, and concise" required /></div>
+      <div class="field"><label>Allowed Actions (comma-separated)</label><input id="b-actions" value="reattempt, address_update, prepaid, rto" required /></div>
+      <div class="field"><label>Languages (comma-separated)</label><input id="b-langs" value="en, hinglish, hi, ta" required /></div>
+      <div class="field"><label>Ops Contact</label><input id="b-contact" value="support@dellivery.in" required /></div>
+      <div class="actions" style="justify-content:flex-end; margin-top:12px;">
+        <button type="button" onclick="document.getElementById('brand-dialog').close()">Close</button>
+        <button class="primary" type="submit">Save Brand Config</button>
+      </div>
+    </form>
+    <div style="margin-top:12px; font-size:12px;"><strong>Saved Overrides:</strong><div id="brand-list" class="sub" style="margin-top:4px;">None yet.</div></div>
+  </dialog>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    let selectedId = null;
+    let currentConv = null;
+
+    function esc(str) {
+      return String(str ?? "").replace(/[&<>"']/g, s => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[s]));
+    }
+    function toast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.style.display = "block";
+      setTimeout(() => { el.style.display = "none"; }, 3000);
+    }
+    function fmtDuration(sec) {
+      if (sec === null || sec === undefined) return "—";
+      if (sec < 60) return `${Math.round(sec)}s`;
+      return `${(sec / 60).toFixed(1)}m`;
+    }
+
+    async function loadMetrics() {
+      const m = await (await fetch("/api/ops/metrics")).json();
+      document.getElementById("k-contacted").textContent = m.contacted;
+      document.getElementById("k-resolved").textContent = m.resolved;
+      document.getElementById("k-rescued").textContent = `${m.rescued} (${m.rescued_pct}%)`;
+      document.getElementById("k-esc").textContent = `${m.escalated} / ${m.rto_confirmed}`;
+      document.getElementById("k-ttr").textContent = fmtDuration(m.median_time_to_resolve_sec);
+      const costEl = document.getElementById("k-cost");
+      costEl.textContent = `₹${Number(m.cost_per_rescued_inr || 0).toFixed(2)}`;
+      costEl.className = "val " + (m.under_10_inr_target ? "ok" : "bad");
+    }
+
+    async function loadList() {
+      const params = new URLSearchParams();
+      const s = document.getElementById("f-search").value.trim();
+      const st = document.getElementById("f-status").value;
+      const rc = document.getElementById("f-reason").value;
+      const lg = document.getElementById("f-lang").value;
+      if (s) params.set("search", s);
+      if (st) params.set("status", st);
+      if (rc) params.set("reason_code", rc);
+      if (lg) params.set("language", lg);
+
+      const data = await (await fetch("/api/ops/conversations?" + params.toString())).json();
+      const box = document.getElementById("conv-list");
+      if (!data.items.length) {
+        box.innerHTML = `<div class="empty">No matching conversations.</div>`;
+        return;
+      }
+      box.innerHTML = data.items.map(c => `
+        <div class="item ${c.id === selectedId ? "active" : ""}" onclick="selectConv('${esc(c.id)}')">
+          <div class="item-top">
+            <span>${esc(c.awb)} · ${esc(c.brand)}</span>
+            <span class="badge b-${esc(c.status)}">${esc(c.status)}</span>
+          </div>
+          <div class="item-meta">
+            <span>${esc(c.customer_name || "Customer")} (${esc(c.language)})</span>
+            <span>${esc(c.reason_code)}</span>
+          </div>
+          <div class="item-meta">
+            <span>${c.human_takeover ? "👤 Human Takeover" : "🤖 AI Active"} ${c.outcome ? "· " + esc(c.outcome) : ""}</span>
+            <span>₹${Number(c.cost_inr || 0).toFixed(3)}</span>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    async function selectConv(id) {
+      selectedId = id;
+      const data = await (await fetch(`/api/ops/conversations/${encodeURIComponent(id)}`)).json();
+      currentConv = data.conversation;
+
+      document.getElementById("c-title").textContent = `${currentConv.awb} · ${currentConv.brand}`;
+      document.getElementById("c-sub").textContent = `${currentConv.customer_name} · ${currentConv.reason_code} · ${currentConv.language}`;
+      document.getElementById("btn-open-chat").disabled = false;
+      document.getElementById("btn-remind").disabled = currentConv.opted_out || currentConv.status === "resolved";
+      const tkBtn = document.getElementById("btn-takeover");
+      tkBtn.disabled = false;
+      tkBtn.textContent = currentConv.human_takeover ? "Human Takeover: ON" : "Human Takeover: OFF";
+      tkBtn.className = currentConv.human_takeover ? "warn" : "";
+
+      document.getElementById("ops-input").disabled = currentConv.opted_out;
+      document.getElementById("ops-send").disabled = currentConv.opted_out;
+
+      const chat = document.getElementById("chat-body");
+      chat.innerHTML = data.messages.map(m => {
+        const flags = (m.safety_flags || []).map(f => `<span class="badge">${esc(f)}</span>`).join(" ");
+        const tok = (m.prompt_tokens || m.completion_tokens) ? `<span>${m.prompt_tokens}+${m.completion_tokens} tok (₹${Number(m.cost_inr).toFixed(4)})</span>` : "";
+        return `
+          <div class="msg ${esc(m.sender)}">
+            <div>${esc(m.text)}</div>
+            <div class="msg-meta"><span>${esc(m.sender)}</span> ${tok} ${flags}</div>
+          </div>
+        `;
+      }).join("");
+      chat.scrollTop = chat.scrollHeight;
+
+      document.getElementById("ship-kv").innerHTML = `
+        <div class="k">Status</div><div><span class="badge b-${esc(currentConv.status)}">${esc(currentConv.status)}</span></div>
+        <div class="k">Outcome</div><div>${esc(currentConv.outcome || "—")}</div>
+        <div class="k">Phone</div><div>${esc(currentConv.customer_phone_masked || "—")}</div>
+        <div class="k">City / Pin</div><div>${esc(currentConv.city || "—")} / ${esc(currentConv.pincode || "—")}</div>
+        <div class="k">Payment</div><div>${esc(currentConv.payment_mode)} · ₹${esc(currentConv.cod_amount)}</div>
+        <div class="k">Reminder</div><div>${currentConv.reminder_sent ? "Sent (1/1)" : "Not sent"}</div>
+        <div class="k">Chat Cost</div><div>₹${Number(currentConv.cost_inr || 0).toFixed(4)}</div>
+      `;
+
+      const wBox = document.getElementById("writes-box");
+      wBox.innerHTML = data.write_intents.length
+        ? data.write_intents.map(w => `
+            <div style="margin-bottom:8px; font-size:12px;">
+              <strong>${esc(w.action)}</strong> · <span class="badge">${esc(w.status)}</span> (attempts: ${w.attempts})<br/>
+              <span class="sub" style="word-break:break-all;">Key: ${esc(w.idempotency_key)}</span>
+            </div>
+          `).join("")
+        : `<div class="sub">No TMS writes yet.</div>`;
+
+      const tBox = document.getElementById("timeline-box");
+      tBox.innerHTML = data.timeline.length
+        ? data.timeline.map(t => `
+            <div class="tl-item">
+              <div class="tl-type">${esc(t.event_type)}</div>
+              <div>${esc(t.detail)}</div>
+              <div class="tl-time">${esc((t.created_at || "").replace("T", " ").slice(0, 19))} UTC</div>
+            </div>
+          `).join("")
+        : `<div class="sub">No timeline events.</div>`;
+
+      loadList();
+    }
+
+    function openCustomerChat() {
+      if (selectedId) window.open(`/chat/${encodeURIComponent(selectedId)}`, "_blank");
+    }
+
+    async function toggleTakeover() {
+      if (!currentConv) return;
+      await fetch(`/api/ops/conversations/${encodeURIComponent(currentConv.id)}/takeover`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: !currentConv.human_takeover })
+      });
+      toast(!currentConv.human_takeover ? "Human takeover ON — AI paused" : "Handed back to AI");
+      await selectConv(currentConv.id);
+    }
+
+    async function sendOpsReply(e) {
+      e.preventDefault();
+      const input = document.getElementById("ops-input");
+      const text = input.value.trim();
+      if (!selectedId || !text) return;
+      input.value = "";
+      const res = await fetch(`/api/ops/conversations/${encodeURIComponent(selectedId)}/reply`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text })
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        toast(err.detail || "Reply failed");
+      }
+      await selectConv(selectedId);
+    }
+
+    async function sendReminder() {
+      if (!selectedId) return;
+      const res = await (await fetch(`/api/ops/conversations/${encodeURIComponent(selectedId)}/remind`, { method: "POST" })).json();
+      toast(res.message ? "Single reminder sent" : `Status: ${res.status} (escalated to ops)`);
+      await refreshAll();
+    }
+
+    async function syncFromTMS() {
+      const btn = document.getElementById("syncBtn");
+      btn.disabled = true; btn.textContent = "Syncing...";
+      try {
+        const res = await fetch("/api/ops/sync?max_pages=1&limit=15", { method: "POST" });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Sync failed");
+        toast(`Synced: ${data.started} new, ${data.skipped_existing} existing`);
+        await refreshAll();
+      } catch (err) {
+        toast(err.message);
+      } finally {
+        btn.disabled = false; btn.textContent = "Sync from TMS";
+      }
+    }
+
+    function openDemoModal() { document.getElementById("demo-dialog").showModal(); }
+
+    async function createDemoChat(e) {
+      e.preventDefault();
+      const btn = document.getElementById("d-submit");
+      btn.disabled = true; btn.textContent = "Creating...";
+      try {
+        const res = await fetch("/api/chat/demo", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            customer_name: document.getElementById("d-name").value.trim(),
+            reason_code: document.getElementById("d-reason").value,
+            language: document.getElementById("d-lang").value
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Failed");
+        document.getElementById("demo-dialog").close();
+        toast(`Created ${data.awb}`);
+        await refreshAll();
+        await selectConv(data.conversation_id);
+        window.open(`/chat/${encodeURIComponent(data.conversation_id)}`, "_blank");
+      } catch (err) {
+        toast(err.message);
+      } finally {
+        btn.disabled = false; btn.textContent = "Create & Open Chat";
+      }
+    }
+
+    async function openBrandModal() {
+      const data = await (await fetch("/api/brands")).json();
+      document.getElementById("brand-list").innerHTML = data.items.length
+        ? data.items.map(b => `<div>• <strong>${esc(b.brand)}</strong>: ${esc(b.tone)} (${esc(b.allowed_actions.join(", "))})</div>`).join("")
+        : "No custom brand overrides yet (defaults apply).";
+      document.getElementById("brand-dialog").showModal();
+    }
+
+    async function saveBrandConfig(e) {
+      e.preventDefault();
+      const brand = document.getElementById("b-name").value.trim();
+      const body = {
+        tone: document.getElementById("b-tone").value.trim(),
+        allowed_actions: document.getElementById("b-actions").value.split(",").map(s => s.trim()).filter(Boolean),
+        languages: document.getElementById("b-langs").value.split(",").map(s => s.trim()).filter(Boolean),
+        ops_contact: document.getElementById("b-contact").value.trim(),
+        max_reminders: 1
+      };
+      await fetch(`/api/brands/${encodeURIComponent(brand)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      });
+      toast(`Saved brand config for ${brand}`);
+      await openBrandModal();
+    }
+
+    async function refreshAll() {
+      await Promise.all([loadMetrics(), loadList()]);
+      if (selectedId) await selectConv(selectedId);
+    }
+
+    refreshAll();
+    setInterval(() => {
+      if (document.activeElement?.id !== "ops-input") refreshAll();
+    }, 4500);
+  </script>
+</body>
+</html>
