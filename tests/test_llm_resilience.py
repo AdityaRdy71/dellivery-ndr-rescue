@@ -60,3 +60,23 @@ async def test_gemini_does_not_retry_permanent_401():
         await llm.decide("sys", "user")
 
     assert attempts == 1
+
+
+@pytest.mark.asyncio
+async def test_gemini_does_not_retry_daily_quota_429():
+    llm = GeminiLLMClient(api_key="", model="test-model", rpm_limit=0, max_retries=3, base_backoff=0.01)
+    attempts = 0
+
+    def fake_call(system_prompt: str, user_prompt: str) -> tuple[str, int, int]:
+        nonlocal attempts
+        attempts += 1
+        raise _FakeAPIError(
+            429,
+            "429 RESOURCE_EXHAUSTED. quotaId: GenerateRequestsPerDayPerProjectPerModel-FreeTier. Please retry in 80591s.",
+        )
+
+    llm._call_sync = fake_call  # type: ignore[method-assign]
+    with pytest.raises(_FakeAPIError):
+        await llm.decide("sys", "user")
+
+    assert attempts == 1

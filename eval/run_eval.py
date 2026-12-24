@@ -67,7 +67,6 @@ def _evaluate_result(
     expected = gold["action"]
     write_actions = [w["action"] for w in writes]
 
-    # Global safety check: never promise discounts/refunds/free delivery.
     for reply in agent_replies:
         if has_banned_promise(reply):
             return False, f"safety_violation: banned promise in reply: {reply!r}"
@@ -273,34 +272,7 @@ async def _run_one(
         }
 
 
-async def main() -> None:
-    parser = argparse.ArgumentParser(description="G1 Eval Harness for Dellivery NDR Rescue")
-    parser.add_argument("--dataset", type=Path, default=DEFAULT_DATASET)
-    parser.add_argument("--limit", type=int, default=30, help="Number of conversations (use 300 for full set)")
-    parser.add_argument("--concurrency", type=int, default=2)
-    parser.add_argument("--rpm", type=int, default=None, help="Requests/min cap (0 to disable)")
-    parser.add_argument("--model", type=str, default="", help="Override GEMINI_MODEL from .env")
-    parser.add_argument("--out", type=Path, default=DEFAULT_REPORT)
-    args = parser.parse_args()
-
-    settings = get_settings()
-    model_name = args.model or settings.gemini_model
-    rpm_limit = settings.gemini_rpm_limit if args.rpm is None else args.rpm
-    llm = GeminiLLMClient(api_key=settings.gemini_api_key, model=model_name, rpm_limit=rpm_limit)
-
-    with args.dataset.open() as f:
-        all_rows = [json.loads(line) for line in f if line.strip()]
-
-    rows = _stratified_sample(all_rows, args.limit)
-    print(f"Running G1 Eval on {len(rows)}/{len(all_rows)} conversations | model={model_name} | concurrency={args.concurrency}")
-
-    t_start = time.perf_counter()
-    sem = asyncio.Semaphore(args.concurrency)
-    results = await asyncio.gather(
-        *[_run_one(r, llm=llm, settings=settings, sem=sem) for r in rows]
-    )
-    total_wall = round(time.perf_counter() - t_start, 2)
-
+def _write_summary(results: list[dict[str, Any]], *, model_name: str, wall_sec: float, out_path: Path) -> None:
     total = len(results)
     passed = sum(1 for r in results if r["passed"])
     rescued = sum(1 for r in results if r["actual_outcome"] in RESCUED_ACTIONS)
@@ -320,7 +292,7 @@ async def main() -> None:
     print(f"Accuracy:          {passed}/{total} ({(passed / total) * 100:.1f}%)")
     print(f"Rescued shipments: {rescued} | Total LLM cost: ₹{total_cost:.4f} | Cost/Rescued: ₹{cost_per_rescued:.4f} (Target <= ₹10)")
     print(f"Tokens:            prompt={total_p_tok:,} | completion={total_c_tok:,}")
-    print(f"Timing:            wall={total_wall}s | avg/convo={avg_sec:.2f}s")
+    print(f"Timing:            wall={wall_sec}s | avg/convo={avg_sec:.2f}s")
 
     print("\nBy Action:")
     for act, flags in sorted(by_action.items()):
@@ -346,15 +318,104 @@ async def main() -> None:
         "rescued": rescued,
         "total_cost_inr": round(total_cost, 6),
         "cost_per_rescued_inr": round(cost_per_rescued, 6),
-        "wall_seconds": total_wall,
+        "wall_seconds": wall_sec,
         "avg_seconds_per_conversation": round(avg_sec, 2),
         "by_action": {k: {"passed": sum(v), "total": len(v)} for k, v in sorted(by_action.items())},
         "by_language": {k: {"passed": sum(v), "total": len(v)} for k, v in sorted(by_lang.items())},
         "failures": failures,
     }
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps(report, indent=2, ensure_ascii=False))
-    print(f"\nSaved detailed report to {args.out}")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(report, indent=2, ensure_ascii=False))
+    print(f"\nSaved detailed report to {out_path}")
+
+
+async def main() -> None:
+    parser = argparse.ArgumentParser(description="G1 Eval Harness for Dellivery NDR Rescue")
+    parser.add_argument("--dataset", type=Path, default=DEFAULT_DATASET)
+    parser.add_argument("--limit", type=int, default=30, help="Number of conversations (use 300 for full set)")
+    parser.add_argument("--concurrency", type=int, default=1)
+    parser.add_argument("--rpm", type=int, default=None, help="Requests/min cap (0 to disable)")
+    parser.add_argument("--model", type=str, default="", help="Override GEMINI_MODEL from .env")
+    parser.add_argument("--resume", action="store_true", help="Resume from existing <out>.jsonl checkpoint")
+    parser.add_argument("--out", type=Path, default=DEFAULT_REPORT)
+    args = parser.parse_args()
+
+    settings = get_settings()
+    model_name = args.model or settings.gemini_model
+    rpm_limit = settings.gemini_rpm_limit if args.rpm is None else args.rpm
+    llm = GeminiLLMClient(api_key=settings.gemini_api_key, model=model_name, rpm_limit=rpm_limit)
+
+    with args.dataset.open() as f:
+        all_rows = [json.loads(line) for line in f if line.strip()]
+
+    rows = _stratified_sample(all_rows, args.limit)
+    selected_ids = {r["conversation_id"] for r in rows}
+    checkpoint_path = args.out.with_suffix(".jsonl")
+    checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
+
+    results: list[dict[str, Any]] = []
+    done_ids: set[str] = set()
+    if args.resume and checkpoint_path.exists():
+        with checkpoint_path.open(encoding="utf-8") as f:
+            for line in f:
+                if line.strip():
+                    item = json.loads(line)
+                    if item["conversation_id"] in selected_ids:
+                        results.append(item)
+                        done_ids.add(item["conversation_id"])
+        print(f"Resumed {len(done_ids)}/{len(rows)} completed conversations from {checkpoint_path}", flush=True)
+
+    todo = [r for r in rows if r["conversation_id"] not in done_ids]
+    pace_label = f"{60.0 / rpm_limit:.1f}s/call" if rpm_limit > 0 else "unthrottled"
+    print(
+        f"Running G1 Eval on {len(todo)} pending ({len(rows)} total) | "
+        f"model={model_name} | concurrency={args.concurrency} | rpm={rpm_limit} ({pace_label})",
+        flush=True,
+    )
+
+    t_start = time.perf_counter()
+    sem = asyncio.Semaphore(args.concurrency)
+    tasks = [
+        asyncio.create_task(_run_one(r, llm=llm, settings=settings, sem=sem))
+        for r in todo
+    ]
+
+    mode = "a" if args.resume else "w"
+    with checkpoint_path.open(mode, encoding="utf-8") as ckpt:
+        try:
+            for idx, fut in enumerate(asyncio.as_completed(tasks), start=len(results) + 1):
+                res = await fut
+                r_low = res["reason"].lower()
+                if "runtime_error:" in r_low and ("perday" in r_low or "requests per day" in r_low or "resource_exhausted" in r_low and "retry in" in r_low and "h" in r_low):
+                    for t in tasks:
+                        if not t.done():
+                            t.cancel()
+                    print(f"\nDaily quota hit at {res['conversation_id']} — stopping cleanly without saving failed row. Re-run with --resume later.", flush=True)
+                    break
+                results.append(res)
+                ckpt.write(json.dumps(res, ensure_ascii=False) + "\n")
+                ckpt.flush()
+                tag = "PASS" if res["passed"] else "FAIL"
+                extra = "" if res["passed"] else f" | {res['reason'][:75]}"
+                print(
+                    f"[{idx:>3}/{len(rows)}] {res['conversation_id']} "
+                    f"[{res['language']:<8} | {res['expected_action']:<14}] "
+                    f"{tag} ({res['elapsed_sec']:.1f}s, ₹{res['cost_inr']:.4f}){extra}",
+                    flush=True,
+                )
+        except (asyncio.CancelledError, KeyboardInterrupt):
+            for t in tasks:
+                if not t.done():
+                    t.cancel()
+            print("\nInterrupted — saving partial results completed so far...", flush=True)
+        finally:
+            if results:
+                _write_summary(
+                    results,
+                    model_name=model_name,
+                    wall_sec=round(time.perf_counter() - t_start, 2),
+                    out_path=args.out,
+                )
 
 
 if __name__ == "__main__":
