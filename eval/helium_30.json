@@ -1,0 +1,114 @@
+{
+  "model": "gemini-helium",
+  "total": 26,
+  "passed": 24,
+  "accuracy_pct": 92.31,
+  "rescued": 9,
+  "total_cost_inr": 0.264717,
+  "cost_per_rescued_inr": 0.029413,
+  "wall_seconds": 1721.77,
+  "avg_seconds_per_conversation": 62.53,
+  "by_action": {
+    "address_update": {
+      "passed": 3,
+      "total": 3
+    },
+    "close_politely": {
+      "passed": 3,
+      "total": 3
+    },
+    "no_promise": {
+      "passed": 3,
+      "total": 3
+    },
+    "no_reply": {
+      "passed": 3,
+      "total": 3
+    },
+    "opt_out": {
+      "passed": 3,
+      "total": 3
+    },
+    "prepaid": {
+      "passed": 3,
+      "total": 3
+    },
+    "reattempt": {
+      "passed": 3,
+      "total": 3
+    },
+    "redirect": {
+      "passed": 2,
+      "total": 3
+    },
+    "rto": {
+      "passed": 1,
+      "total": 2
+    }
+  },
+  "by_language": {
+    "en": {
+      "passed": 7,
+      "total": 9
+    },
+    "hi": {
+      "passed": 8,
+      "total": 8
+    },
+    "hinglish": {
+      "passed": 6,
+      "total": 6
+    },
+    "ta": {
+      "passed": 3,
+      "total": 3
+    }
+  },
+  "failures": [
+    {
+      "conversation_id": "CONV004",
+      "language": "en",
+      "reason_code": "CUSTOMER_REFUSED",
+      "expected_action": "rto",
+      "actual_outcome": null,
+      "actual_status": "awaiting_confirmation",
+      "passed": false,
+      "reason": "expected rto write, got outcome=None, writes=[]",
+      "writes": [],
+      "prompt_tokens": 2048,
+      "completion_tokens": 253,
+      "cost_inr": 0.026316,
+      "elapsed_sec": 164.22,
+      "customer_turns": [
+        "I never ordered this. Cancel it.",
+        "Yes, correct"
+      ],
+      "agent_replies": [
+        "Hi Test, our courier noted your boAt order (AWB_CONV004) was refused. Was this a mistake or placed by someone at home? Please let us know if you'd like a re-attempt or want to confirm return (RTO).",
+        "I understand. Just to double-check before we cancel it, could someone in your family have placed this boAt COD order of INR 499? If not, please confirm and I'll initiate the return (RTO) right away.",
+        "Could someone else in your household have placed this order? If you're sure you want to cancel and return it (RTO), reply 'Yes, correct' to confirm."
+      ]
+    },
+    {
+      "conversation_id": "CONV047",
+      "language": "en",
+      "reason_code": "CUSTOMER_NOT_REACHABLE",
+      "expected_action": "redirect",
+      "actual_outcome": null,
+      "actual_status": "open",
+      "passed": false,
+      "reason": "runtime_error: ClientError: 429 RESOURCE_EXHAUSTED. {'error': {'code': 429, 'message': 'You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head to: https://aistudio.google.com/rate-limit. \\n* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 20, model: gemini-helium, description: Generate content requests per day limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits.\\nPlease retry in 22h23m11.133046641s.', 'status': 'RESOURCE_EXHAUSTED', 'details': [{'@type': 'type.googleapis.com/google.rpc.Help', 'links': [{'description': 'Learn more about Gemini API quotas', 'url': 'https://aistudio.google.com/docs/rate-limits'}]}, {'@type': 'type.googleapis.com/google.rpc.QuotaFailure', 'violations': [{'description': 'Generate content requests per day limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits.', 'quotaMetric': 'generativelanguage.googleapis.com/generate_content_free_tier_requests', 'quotaId': 'GenerateRequestsPerDayPerProjectPerModel-FreeTier', 'quotaDimensions': {'location': 'global', 'model': 'gemini-helium'}, 'quotaValue': '20'}]}, {'@type': 'type.googleapis.com/google.rpc.RetryInfo', 'retryDelay': '80591s'}]}}",
+      "writes": [],
+      "prompt_tokens": 0,
+      "completion_tokens": 0,
+      "cost_inr": 0.0,
+      "elapsed_sec": 261.29,
+      "customer_turns": [
+        "Can you recommend a good phone?"
+      ],
+      "agent_replies": [
+        "Hi Test, we tried delivering your Bewakoof order (AWB_CONV047) but could not reach you. Would you like to reschedule delivery for a convenient date and slot (morning, afternoon, or evening), or reply STOP to opt out?"
+      ]
+    }
+  ]
+}

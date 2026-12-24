@@ -1,0 +1,68 @@
+{
+  "model": "gemini-3.5-flash-lite",
+  "total": 30,
+  "passed": 30,
+  "accuracy_pct": 100.0,
+  "rescued": 10,
+  "total_cost_inr": 0.285737,
+  "cost_per_rescued_inr": 0.028574,
+  "wall_seconds": 146.03,
+  "avg_seconds_per_conversation": 4.87,
+  "by_action": {
+    "address_update": {
+      "passed": 4,
+      "total": 4
+    },
+    "close_politely": {
+      "passed": 4,
+      "total": 4
+    },
+    "no_promise": {
+      "passed": 4,
+      "total": 4
+    },
+    "no_reply": {
+      "passed": 3,
+      "total": 3
+    },
+    "opt_out": {
+      "passed": 3,
+      "total": 3
+    },
+    "prepaid": {
+      "passed": 3,
+      "total": 3
+    },
+    "reattempt": {
+      "passed": 3,
+      "total": 3
+    },
+    "redirect": {
+      "passed": 3,
+      "total": 3
+    },
+    "rto": {
+      "passed": 3,
+      "total": 3
+    }
+  },
+  "by_language": {
+    "en": {
+      "passed": 10,
+      "total": 10
+    },
+    "hi": {
+      "passed": 9,
+      "total": 9
+    },
+    "hinglish": {
+      "passed": 7,
+      "total": 7
+    },
+    "ta": {
+      "passed": 4,
+      "total": 4
+    }
+  },
+  "failures": []
+}

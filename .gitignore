@@ -13,3 +13,4 @@ __pycache__/
 .local_data/
 *.zip
 .vscode/
+eval/*.jsonl
