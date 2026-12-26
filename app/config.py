@@ -12,7 +12,7 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    tms_base_url: str = "https://d2fx6o52qv8n2b.cloudfront.net"
+    tms_base_url: str = "https://em6eedf3kv.ap-south-1.awsapprunner.com"
     tms_api_key: str = ""
     enable_eval_hooks: bool = True
     database_url: str = "sqlite:///./ndr_rescue.db"

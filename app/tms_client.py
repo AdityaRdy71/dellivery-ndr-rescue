@@ -14,7 +14,7 @@ import httpx
 
 IST = ZoneInfo("Asia/Kolkata")
 Slot = Literal["morning", "afternoon", "evening"]
-DEFAULT_BASE_URL = "https://d2fx6o52qv8n2b.cloudfront.net"
+DEFAULT_BASE_URL = "https://em6eedf3kv.ap-south-1.awsapprunner.com"
 
 
 class TMSError(Exception):
