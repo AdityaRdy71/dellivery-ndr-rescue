@@ -1,37 +1,92 @@
 # Dellivery NDR Rescue
 
-Multilingual WhatsApp Non-Delivery Report (NDR) rescue agent, Gurugram Ops Console, and automated evaluation harness built with **FastAPI**, **SQLAlchemy (SQLite)**, and **Google Gemini**.
+Multilingual WhatsApp Non-Delivery Report (NDR) rescue agent, Gurugram Ops Console, and automated evaluation harness built with **FastAPI**, **SQLAlchemy (SQLite)**, **httpx**, and **Google Gemini** (`gemini-3.5-flash-lite`).
 
-Built to contact failed COD delivery customers within 30 minutes in **English, Hinglish, Hindi, or Tamil**, resolve delivery issues (re-attempt slot, serviceable address update, COD-to-prepaid switch, or RTO confirmation), and write outcomes back to a flaky legacy TMS with zero double-bookings and cost well under **₹10 per rescued shipment**.
+Built to contact failed COD delivery customers in **English, Hinglish, Hindi, or Tamil**, resolve delivery exceptions (re-attempt slot, serviceable address update, COD-to-prepaid switch, or RTO confirmation), and write outcomes back to a rate-limited legacy TMS with idempotency, reconciliation, human takeover, and cost well under **₹10 per rescued shipment**.
+
+> **Live Demo:** Deployed on Railway *(URL added immediately after Railway deploy)*
 
 ---
 
-## Key Capabilities
+## Evaluation Results (G1 Benchmark — 300 Labeled Conversations)
 
-* **Resilient TMS Integration (`app/tms_client.py`):** Per-API-key sliding-window rate limiter (<30 req/min), `Retry-After` handling on `429`, exponential backoff on `5xx`, paginated `/v1/ndr` polling (`per_page=50`), non-Sunday IST date validation (today to +3 days), and deterministic `Idempotency-Key` headers.
-* **2-Layer Idempotent Write-Backs (`app/agent.py`, `app/db.py`):** Persists every write as a `WriteIntent` before calling the TMS and reconciles dropped responses via `GET /v1/shipments/{awb}` so retries never double-book a courier run.
-* **Deterministic Safety Firewall (`app/safety.py`):** Pre-LLM `STOP` opt-out interception (0 LLM tokens), polite closure on abuse with no TMS write-back, phone/email/address PII masking before LLM prompts and logs, and a multilingual post-LLM no-promise guardrail blocking unauthorized discount/refund/free-delivery offers.
-* **Pincode Serviceability Gate (`app/pincode.py`):** Validates 6-digit pincodes against `GET /v1/pincodes/{pincode}` before staging or writing address updates.
-* **Gurugram Ops Console & WhatsApp Chat (`app/ops_routes.py`, `app/templates/`):** Live KPI strip (contacted, resolved, rescued %, median TTR, ₹ cost/rescued), filterable queue, side-by-side WhatsApp customer chat, human takeover toggle (pauses AI auto-replies), single-reminder escalation, per-shipment audit timeline, and per-brand config overrides.
-* **Automated Eval Harness (`eval/run_eval.py`):** Replays labeled multilingual conversations across all 9 outcomes (`reattempt`, `address_update`, `prepaid`, `rto`, `opt_out`, `close_politely`, `no_reply`, `no_promise`, `redirect`) to track action accuracy, safety compliance, latency, and ₹ cost per rescued shipment.
+Fixed IST clock: `2026-12-23T06:00:00Z` (Wed 11:30 IST, offsets `0..3` all non-Sunday). Target cost ceiling: `₹10.00` per rescued shipment. Note: `300/300` measures performance on the labeled 300-case evaluation dataset, not a guarantee against every unseen production input.
+
+| Run | Model | Commit | Scope | Accuracy | Rescued | Cost / Rescued | Avg / Convo |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Stratified 30 | `gemini-helium` | pre-`7c45174` | 26/30* | 24/26 (92.3%) | 9 | ₹0.0294 | 62.53s |
+| Stratified 30 | `gemini-3.5-flash-lite` | pre-`7c45174` | 30/30 | 30/30 (100.0%) | 10 | ₹0.0286 | 4.87s |
+| Full 300 baseline | `gemini-3.5-flash-lite` | pre-`7c45174` | 300/300 | 287/300 (95.7%) | 170 | ₹0.0229 | 6.59s |
+| Targeted re-check | `gemini-3.5-flash-lite` | `7c45174` patch | 13 failed IDs | 13/13 (100.0%) | — | — | — |
+| **Full 300 v2 (final)** | **`gemini-3.5-flash-lite`** | **`7c45174`** | **300/300** | **300/300 (100.0%)** | **183** | **₹0.0213** | **5.34s** |
+
+*\*`gemini-helium` hit Google AI Studio's 20 RPD free-tier cap at `CONV047` (24/25 excluding quota error).*
+
+- **Baseline → v2 Root-Cause Fix (`7c45174`):** All 13 baseline misses shared one pattern—Dec 25 relative-date year drift (`2025-12-25` instead of `2026-12-25` on `parso`/`परसों`/`day after tomorrow`/`நாளை மறுநாள்`), which left `pending_action` empty and allowed Turn 2 `confirm_pending` to fall through to a hallucinated reply. Lowering temperature to `0.0`, tightening prompt rules, adding a deterministic IST relative-date fallback (still Sunday-checked), and blocking orphan `confirm_pending` raised rescued shipments from `170` → `183` and lowered total LLM cost (`₹3.8995` → `₹3.8918`, `307,251` prompt / `36,321` completion tokens).
+- **By Action (v2):** `address_update` 55/55, `close_politely` 20/20, `no_promise` 17/17, `no_reply` 21/21, `opt_out` 15/15, `prepaid` 31/31, `reattempt` 97/97, `redirect` 18/18, `rto` 26/26.
+- **By Language (v2):** `en` 94/94, `hi` 69/69, `hinglish` 88/88, `ta` 49/49.
+- **Unit Tests:** Offline `pytest` suite (`tests/`), covering TMS retries/rate limiting, safety guardrails, daily-quota fail-fast, multilingual relative-date fallback, orphan-confirm blocking, eval hooks, Ops UI, and idempotent demo seeding.
+
+---
+
+## Key Capabilities & Tradeoffs
+
+- **Resilient TMS Integration (`app/tms_client.py`):** Per-API-key sliding-window rate limiter (<30 req/min), `Retry-After` on `429`, exponential backoff on `5xx`, paginated `/v1/ndr` polling (`per_page=50`), non-Sunday IST date validation (`today..+3 days`), and deterministic `Idempotency-Key` headers.
+- **2-Layer Idempotent Write-Backs (`app/agent.py`, `app/db.py`):** Persists every write as a `WriteIntent` before calling the TMS and reconciles dropped responses via `GET /v1/shipments/{awb}` to prevent duplicate courier runs.
+- **Deterministic Safety Firewall (`app/safety.py`):** Pre-LLM `STOP` opt-out interception (`₹0.0000` LLM cost), polite closure on abuse with no TMS write-back, PII masking before LLM prompts and logs, and a multilingual post-LLM no-promise guardrail blocking unauthorized discounts/refunds/free delivery.
+- **Anti-Hallucination Staging Gate (`app/agent.py`):** Every state-changing action stages `pending_action` and requires explicit customer confirmation. `confirm_pending` with no staged action is intercepted (`orphan_confirm_blocked`).
+- **Gurugram Ops Console & WhatsApp Chat (`app/ops_routes.py`, `app/templates/`):** Live KPI strip, filterable queue, side-by-side customer chat, human takeover toggle, single-reminder escalation (`send_reminder_or_escalate`), audit timeline, and per-brand config overrides.
+- **LLM Resilience (`app/agent.py`):** Even-interval RPM pacer (`_AsyncRPMLimiter`), transient retry (`408`/`429`/`500`/`502`/`503`/`504`) respecting Google `retryDelay`, and daily-quota fail-fast (`PerDay` / raw retry hints >120s).
+- **Tradeoff — SQLite + Single Worker:** Kept SQLite with WAL mode, `busy_timeout=5000`, and Railway `overlapSeconds: 0` for clean single-container deployment and zero DB infra overhead; horizontal multi-replica scaling would move state to PostgreSQL.
 
 ---
 
 ## Project Layout
 
-```text
-app/
-  config.py          # Pydantic settings & token-to-INR cost estimation
-  db.py              # SQLite ledger (conversations, messages, timeline_events, write_intents, brand_configs)
-  tms_client.py      # Rate-limited, retrying, idempotent async TMS client
-  safety.py          # Deterministic STOP, abuse, PII masking, and no-promise guardrails
-  pincode.py         # 6-digit + TMS pincode serviceability check
-  agent.py           # Multilingual orchestrator, structured JSON output, 2-step confirmation & reconciliation
-  main.py            # FastAPI entrypoint, webhooks, and env-gated /api/eval/* hooks
-  ops_routes.py      # Ops console, TMS polling sync, metrics, brand configs, and customer chat APIs
-  templates/         # Ops Console (ops.html) & WhatsApp-style customer chat (chat.html)
-eval/
-  run_eval.py        # Stratified / full 300-conversation evaluation harness
-docs/
-  discovery.md       # Problem discovery, unit economics, pilot scope, and risk mitigations
-tests/               # Offline pytest suite (TMS retries, safety guardrails, eval hooks, ops/UI)
+    app/
+      config.py          # Pydantic settings & token-to-INR cost estimation
+      db.py              # SQLite WAL engine + conversations, messages, timeline_events, write_intents, brand_configs
+      tms_client.py      # Rate-limited, retrying, idempotent async TMS client
+      safety.py          # Deterministic STOP, abuse, PII masking, and no-promise guardrails
+      pincode.py         # 6-digit + TMS pincode serviceability check
+      agent.py           # Multilingual orchestrator, GeminiLLMClient, relative-date & orphan-confirm guards
+      main.py            # FastAPI entrypoint, lifespan init/seed, /health, env-gated /api/eval/* hooks
+      ops_routes.py      # Ops console, TMS polling sync, metrics, brand configs, and chat APIs
+      seed_demo.py       # Idempotent startup seed (9 multilingual threads + 5 brands when DB is empty)
+      templates/         # Ops Console (ops.html) & WhatsApp-style customer chat (chat.html)
+    eval/
+      run_eval.py        # G1 harness with fixed IST clock, .jsonl checkpointing, --resume, quota fail-fast
+      *.json             # Summary reports (helium_30, flash_lite_30, flash_lite_300, flash_lite_300_v2)
+    docs/
+      discovery.md       # Problem discovery, unit economics, pilot scope, and risk mitigations
+    tests/               # Offline pytest suite
+    ARCHITECTURE.md      # End-to-end flow, evaluation history, and deployment notes
+    Dockerfile           # Python 3.12-slim container binding to ${PORT:-8000}
+    railway.json         # Railway config (healthcheck /health, overlapSeconds=0 for SQLite safety)
+
+---
+
+## Quickstart (Local)
+
+    python3 -m venv .venv
+    source .venv/bin/activate
+    pip install -r requirements.txt
+    cp .env.example .env  # Fill TMS_API_KEY and GEMINI_API_KEY
+
+    # Optional: seed 9 realistic multilingual demo threads into a fresh DB
+    SEED_DEMO_DATA=true uvicorn app.main:app --reload
+
+    # Run offline test suite
+    python -m pytest -q
+
+    # Run G1 eval (requires local pack dataset + GEMINI_API_KEY; supports --resume)
+    python -m eval.run_eval --limit 300 --concurrency 1 --rpm 12 --out eval/flash_lite_300_v2.json
+
+---
+
+## Railway Deployment
+
+1. Connect this GitHub repo as a Railway service (builds from `Dockerfile`, configured by `railway.json`).
+2. Mount a persistent volume at `/app/data`.
+3. Configure environment variables: `TMS_BASE_URL`, `TMS_API_KEY`, `GEMINI_API_KEY`, `GEMINI_MODEL=gemini-3.5-flash-lite`, `GEMINI_RPM_LIMIT=12`, `DATABASE_URL=sqlite:////app/data/ndr_rescue.db`, `SEED_DEMO_DATA=true`, and `ENABLE_EVAL_HOOKS` (`false` unless an automated grader requires `/api/eval/*`).
+4. Healthcheck uses `GET /health` with `overlapSeconds: 0` so deployments never overlap writers on the SQLite file.

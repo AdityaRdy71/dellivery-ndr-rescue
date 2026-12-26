@@ -77,6 +77,14 @@ def create_app(
     @asynccontextmanager
     async def lifespan(application: FastAPI):
         init_db()
+        import os
+
+        if os.getenv("SEED_DEMO_DATA", "false").strip().lower() in ("1", "true", "yes"):
+            from app.db import SessionLocal
+            from app.seed_demo import seed_demo_if_empty
+
+            with SessionLocal() as seed_db:
+                seed_demo_if_empty(seed_db)
         owns_tms = tms_client is None
         application.state.settings = cfg
         application.state.tms = tms_client or DelliveryTMSClient(base_url=cfg.tms_base_url)

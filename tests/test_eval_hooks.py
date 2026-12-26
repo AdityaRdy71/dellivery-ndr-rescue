@@ -108,7 +108,14 @@ def test_reattempt_lost_response_reconciles_without_double_write():
             })
         return httpx.Response(404)
 
-    tomorrow_iso = "2026-12-24"
+    from datetime import datetime, timedelta
+    from app.tms_client import IST
+    _today_ist = datetime.now(IST).date()
+    tomorrow_iso = next(
+        (_today_ist + timedelta(days=o)).isoformat()
+        for o in range(1, 5)
+        if (_today_ist + timedelta(days=o)).weekday() != 6
+    )
     decisions = [
         AgentDecision(
             intent="reattempt",

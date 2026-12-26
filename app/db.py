@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Generator
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import (
@@ -14,6 +15,7 @@ from sqlalchemy import (
     String,
     Text,
     create_engine,
+    event,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
@@ -136,8 +138,23 @@ class WriteIntent(Base):
 
 
 def _build_engine(database_url: str):
-    connect_args = {"check_same_thread": False} if database_url.startswith("sqlite") else {}
-    return create_engine(database_url, connect_args=connect_args, future=True)
+    is_sqlite = database_url.startswith("sqlite")
+    is_file_sqlite = is_sqlite and ":memory:" not in database_url and database_url != "sqlite://"
+    if is_file_sqlite:
+        # Handle both relative (sqlite:///./app.db) and absolute (sqlite:////app/data/app.db) paths.
+        raw_path = database_url.split("///", 1)[1] if "///" in database_url else ""
+        if raw_path:
+            Path(raw_path).parent.mkdir(parents=True, exist_ok=True)
+    connect_args = {"check_same_thread": False} if is_sqlite else {}
+    eng = create_engine(database_url, connect_args=connect_args, future=True)
+    if is_file_sqlite:
+        @event.listens_for(eng, "connect")
+        def _set_sqlite_pragmas(dbapi_conn, _connection_record) -> None:
+            cursor = dbapi_conn.cursor()
+            cursor.execute("PRAGMA journal_mode=WAL;")
+            cursor.execute("PRAGMA busy_timeout=5000;")
+            cursor.close()
+    return eng
 
 
 engine = _build_engine(get_settings().database_url)
