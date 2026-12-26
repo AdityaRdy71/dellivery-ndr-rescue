@@ -1,67 +1,67 @@
 {
   "model": "gemini-3.5-flash-lite",
-  "total": 37,
-  "passed": 37,
+  "total": 300,
+  "passed": 300,
   "accuracy_pct": 100.0,
-  "rescued": 18,
-  "total_cost_inr": 0.394545,
-  "cost_per_rescued_inr": 0.021919,
-  "wall_seconds": 0.34,
-  "avg_seconds_per_conversation": 4.54,
+  "rescued": 183,
+  "total_cost_inr": 3.89181,
+  "cost_per_rescued_inr": 0.021267,
+  "wall_seconds": 1435.23,
+  "avg_seconds_per_conversation": 5.34,
   "by_action": {
     "address_update": {
-      "passed": 3,
-      "total": 3
+      "passed": 55,
+      "total": 55
     },
     "close_politely": {
-      "passed": 4,
-      "total": 4
+      "passed": 20,
+      "total": 20
     },
     "no_promise": {
-      "passed": 3,
-      "total": 3
+      "passed": 17,
+      "total": 17
     },
     "no_reply": {
-      "passed": 3,
-      "total": 3
+      "passed": 21,
+      "total": 21
     },
     "opt_out": {
-      "passed": 4,
-      "total": 4
+      "passed": 15,
+      "total": 15
     },
     "prepaid": {
-      "passed": 2,
-      "total": 2
+      "passed": 31,
+      "total": 31
     },
     "reattempt": {
-      "passed": 13,
-      "total": 13
+      "passed": 97,
+      "total": 97
     },
     "redirect": {
-      "passed": 1,
-      "total": 1
+      "passed": 18,
+      "total": 18
     },
     "rto": {
-      "passed": 4,
-      "total": 4
+      "passed": 26,
+      "total": 26
     }
   },
   "by_language": {
     "en": {
-      "passed": 14,
-      "total": 14
+      "passed": 94,
+      "total": 94
     },
     "hi": {
-      "passed": 10,
-      "total": 10
+      "passed": 69,
+      "total": 69
     },
     "hinglish": {
-      "passed": 8,
-      "total": 8
+      "passed": 88,
+      "total": 88
     },
     "ta": {
-      "passed": 5,
-      "total": 5
+      "passed": 49,
+      "total": 49
     }
   },
   "failures": []

@@ -17,3 +17,5 @@ __pycache__
 *.zip
 eval/*.jsonl
 tests
+*.db-wal
+*.db-shm
