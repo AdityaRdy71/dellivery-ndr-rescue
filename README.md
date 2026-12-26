@@ -4,7 +4,8 @@ Multilingual WhatsApp Non-Delivery Report (NDR) rescue agent, Gurugram Ops Conso
 
 Built to contact failed COD delivery customers in **English, Hinglish, Hindi, or Tamil**, resolve delivery exceptions (re-attempt slot, serviceable address update, COD-to-prepaid switch, or RTO confirmation), and write outcomes back to a rate-limited legacy TMS with idempotency, reconciliation, human takeover, and cost well under **₹10 per rescued shipment**.
 
-> **Live Demo:** Deployed on Railway *(URL added immediately after Railway deploy)*
+> **Live Demo:** https://dellivery-ndr-rescue-production-ad800a66.up.railway.app  
+> **Health Check:** https://dellivery-ndr-rescue-production-ad800a66.up.railway.app/health
 
 ---
 
