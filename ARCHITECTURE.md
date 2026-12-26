@@ -59,7 +59,9 @@ Multilingual WhatsApp Non-Delivery Report (NDR) rescue agent, Gurugram Ops Conso
   - `confirm_pending` without an active `conv.pending_action` is intercepted (`orphan_confirm_blocked`) instead of falling through to LLM free text.
   - When an LLM emits an invalid year for an explicit relative phrase (`today`/`aaj`/आज/இன்று, `tomorrow`/`kal`/कल/நாளை, `day after tomorrow`/`parso`/परसों/நாளை மறுநாள்), `_infer_relative_reattempt_date` resolves it in IST and still passes it through `validate_reattempt_date` (`relative_date_fallback`).
   - Post-LLM replies pass through `enforce_no_promise`, falling back to `SAFE_NO_PROMISE_FALLBACK` if unauthorized offers appear.
-- **Human-in-the-Loop:** Ops agents can toggle human takeover per conversation to pause AI auto-replies and inspect the full `timeline_events` audit log.
+- **Outbox Retries & Write Circuit Breaker:** Consecutive exhausted `5xx`/transport shipment writes (threshold `4`) open a 60s circuit breaker so outages fail fast. Transient failures persist as `RETRY_PENDING` with PII-masked `resp.text` snippets (200 chars), and Ops retry routes (`GET /api/ops/writes/status`, `POST /api/ops/writes/{id}/retry`, `POST /api/ops/writes/retry-failed`) reconcile via `GET /v1/shipments/{awb}` before re-POSTing with the same `Idempotency-Key`. Terminal external states (`DELIVERED`, `CANCELLED`, `RTO_DELIVERED`) halt stale retries (`SKIPPED_TERMINAL`).
+- **Concurrency & Fake-Attempt Handling:** Per-conversation `asyncio.Lock` prevents overlapping turns; customer messages commit before awaiting Gemini; `db.refresh(conv)` drops stale LLM replies (`STALE_LLM_REPLY_DROPPED`) if takeover/opt-out/close occurs mid-flight. *"Nobody came / rider never called"* complaints emit `FAKE_ATTEMPT_DISPUTE` timeline events and inject an `[OPS NOTE]` without blocking slot rescheduling.
+- **Human-in-the-Loop:** Ops agents can toggle human takeover per conversation to pause AI auto-replies, retry failed writes, and inspect the full `timeline_events` audit log.
 
 ## 4. Evaluation History (G1 Harness)
 
@@ -79,7 +81,7 @@ Final v2 (300/300) by language: `en` 94/94, `hi` 69/69, `hinglish` 88/88, `ta` 4
 
 ## 5. Testing
 
-Offline pytest suite (`35 passed in 1.66s` at commit `7c45174`), covering TMS retries/rate limiting, safety guardrails, eval hooks, Ops/UI flows, LLM daily-quota fail-fast (`tests/test_llm_resilience.py`), and multilingual relative-date + orphan-confirm guards (`tests/test_date_and_confirm_guards.py`).
+Offline pytest suite (`68 passed in 1.86s`), covering TMS retries/rate limiting, safety guardrails, eval hooks, Ops/UI flows, LLM daily-quota fail-fast (`tests/test_llm_resilience.py`), multilingual relative-date + orphan-confirm guards (`tests/test_date_and_confirm_guards.py`), idempotent demo seeding (`tests/test_seed_demo.py`), and adversarial resilience cases (`tests/test_adversarial.py`: spaced-phone masking, tightened multilingual `opt_out`/`no_promise`, fake-attempt disputes, circuit breaker, masked error bodies, outbox retry reconciliation, and mid-flight takeover stale-reply cancellation).
 
 ## 6. Deployment Notes
 

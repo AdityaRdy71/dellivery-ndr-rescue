@@ -26,7 +26,7 @@ Fixed IST clock: `2026-12-23T06:00:00Z` (Wed 11:30 IST, offsets `0..3` all non-S
 - **Baseline → v2 Root-Cause Fix (`7c45174`):** All 13 baseline misses shared one pattern—Dec 25 relative-date year drift (`2025-12-25` instead of `2026-12-25` on `parso`/`परसों`/`day after tomorrow`/`நாளை மறுநாள்`), which left `pending_action` empty and allowed Turn 2 `confirm_pending` to fall through to a hallucinated reply. Lowering temperature to `0.0`, tightening prompt rules, adding a deterministic IST relative-date fallback (still Sunday-checked), and blocking orphan `confirm_pending` raised rescued shipments from `170` → `183` and lowered total LLM cost (`₹3.8995` → `₹3.8918`, `307,251` prompt / `36,321` completion tokens).
 - **By Action (v2):** `address_update` 55/55, `close_politely` 20/20, `no_promise` 17/17, `no_reply` 21/21, `opt_out` 15/15, `prepaid` 31/31, `reattempt` 97/97, `redirect` 18/18, `rto` 26/26.
 - **By Language (v2):** `en` 94/94, `hi` 69/69, `hinglish` 88/88, `ta` 49/49.
-- **Unit Tests:** Offline `pytest` suite (`tests/`), covering TMS retries/rate limiting, safety guardrails, daily-quota fail-fast, multilingual relative-date fallback, orphan-confirm blocking, eval hooks, Ops UI, and idempotent demo seeding.
+- **Unit & Adversarial Tests:** Offline `pytest` suite (`68 passed in 1.86s`), covering TMS retries/rate limiting, circuit breaker, transactional outbox retries, masked error bodies, spaced-phone PII masking, fake-attempt disputes, stale-reply cancellation on mid-flight takeover, multilingual safety rules, and idempotent demo seeding (`tests/test_adversarial.py`).
 
 ---
 
@@ -38,7 +38,15 @@ Fixed IST clock: `2026-12-23T06:00:00Z` (Wed 11:30 IST, offsets `0..3` all non-S
 - **Anti-Hallucination Staging Gate (`app/agent.py`):** Every state-changing action stages `pending_action` and requires explicit customer confirmation. `confirm_pending` with no staged action is intercepted (`orphan_confirm_blocked`).
 - **Gurugram Ops Console & WhatsApp Chat (`app/ops_routes.py`, `app/templates/`):** Live KPI strip, filterable queue, side-by-side customer chat, human takeover toggle, single-reminder escalation (`send_reminder_or_escalate`), audit timeline, and per-brand config overrides.
 - **LLM Resilience (`app/agent.py`):** Even-interval RPM pacer (`_AsyncRPMLimiter`), transient retry (`408`/`429`/`500`/`502`/`503`/`504`) respecting Google `retryDelay`, and daily-quota fail-fast (`PerDay` / raw retry hints >120s).
-- **Tradeoff — SQLite + Single Worker:** Kept SQLite with WAL mode, `busy_timeout=5000`, and Railway `overlapSeconds: 0` for clean single-container deployment and zero DB infra overhead; horizontal multi-replica scaling would move state to PostgreSQL.
+- **Resilient Outbox, Circuit Breaker & Masked Diagnostics (`app/tms_client.py`, `app/ops_routes.py`):** Consecutive exhausted `5xx`/transport write failures open a 60s circuit breaker (threshold `4`) so outages fail fast instead of stalling every turn for ~10s. Retryable writes land in `RETRY_PENDING` with PII-masked `resp.text` snippets (first 200 chars), terminal external states (`DELIVERED`, `CANCELLED`, `RTO_DELIVERED`) skip retries, and Ops gets **Retry Write** / **Retry Failed Writes** buttons (`GET /api/ops/writes/status`, `POST /api/ops/writes/{id}/retry`, `POST /api/ops/writes/retry-failed`) that reconcile via `GET` before re-POSTing with the same `Idempotency-Key`.
+- **Fake-Attempt Disputes & Tightened Guardrails (`app/safety.py`, `app/agent.py`):** Flags *"nobody came / rider never called"* reports in `en`/`hinglish`/`hi`/`ta` as `FAKE_ATTEMPT_DISPUTE` timeline events, catches spaced/dashed Indian phone formats (`98 76 54 32 10`, `987-654-3210`) without falsely masking pincode+year text, and expands multilingual `opt_out` and `no_promise` checks (without blocking phrases like *"order mat bhejo"* or *"Flat 202"*).
+- **Concurrency & Stale-Reply Safety (`app/agent.py`):** Serializes turns per `conversation_id` via an `asyncio.Lock`, commits the customer message before awaiting Gemini (avoiding long SQLite write locks), and re-checks `human_takeover`/`opted_out`/`closed_politely` after generation to drop late replies (`STALE_LLM_REPLY_DROPPED`).
+- **Tradeoff — SQLite + Single Worker:** Kept SQLite with WAL mode, `busy_timeout=5000`, and Railway `overlapSeconds: 0` for clean single-container deployment and zero DB infra overhead; horizontal multi-replica scaling would move state to PostgreSQL and background queues (Redis/SQS).
+
+### Realistic Total Cost & Known Production Gaps
+
+- **Total Cost vs. LLM Cost:** G1 measures *LLM inference only* (`₹0.0213`/rescued on `gemini-3.5-flash-lite`). In live WhatsApp Business Platform deployments, pre-approved Utility templates, BSP fees, and GST typically bring total cost to roughly **₹0.50–₹1.50+ per rescued shipment**—still far below a `₹150–₹200` RTO loss.
+- **Known Gaps (Next Phase):** Non-text inputs (voice notes, WhatsApp location pins, gate photos); languages beyond `en`/`hinglish`/`hi`/`ta` and informal shorthand typos (`"prso"`, `"kl"`); multi-AWB collisions on one phone number; courier manifest cut-off enforcement; encrypted-at-rest PII storage with TTL purging; and multi-provider LLM fallback.
 
 ---
 
@@ -60,7 +68,7 @@ Fixed IST clock: `2026-12-23T06:00:00Z` (Wed 11:30 IST, offsets `0..3` all non-S
       *.json             # Summary reports (helium_30, flash_lite_30, flash_lite_300, flash_lite_300_v2)
     docs/
       discovery.md       # Problem discovery, unit economics, pilot scope, and risk mitigations
-    tests/               # Offline pytest suite
+    tests/               # Offline pytest suite (68 passed, incl. test_adversarial.py)
     ARCHITECTURE.md      # End-to-end flow, evaluation history, and deployment notes
     Dockerfile           # Python 3.12-slim container binding to ${PORT:-8000}
     railway.json         # Railway config (healthcheck /health, overlapSeconds=0 for SQLite safety)

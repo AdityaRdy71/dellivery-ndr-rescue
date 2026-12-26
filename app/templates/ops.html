@@ -85,6 +85,7 @@
     <div class="actions">
       <button class="primary" onclick="openDemoModal()">+ New Demo Chat</button>
       <button class="blue" id="syncBtn" onclick="syncFromTMS()">Sync from TMS</button>
+      <button id="retryAllBtn" onclick="retryAllFailedWrites()">Retry Failed Writes</button>
       <button onclick="openBrandModal()">Brand Configs (G2)</button>
       <button onclick="refreshAll()">Refresh</button>
     </div>
@@ -319,12 +320,20 @@
 
       const wBox = document.getElementById("writes-box");
       wBox.innerHTML = data.write_intents.length
-        ? data.write_intents.map(w => `
+        ? data.write_intents.map(w => {
+            const canRetry = w.status === "RETRY_PENDING" || w.status === "FAILED";
+            const errLine = w.last_error
+              ? `<br/><span class="sub" style="color:#fca5a5; word-break:break-word;">Error: ${esc(w.last_error)}</span>`
+              : "";
+            const retryBtn = canRetry && w.id
+              ? `<div style="margin-top:4px;"><button onclick="retryOneWrite(${w.id})">Retry Write</button></div>`
+              : "";
+            return `
             <div style="margin-bottom:8px; font-size:12px;">
               <strong>${esc(w.action)}</strong> · <span class="badge">${esc(w.status)}</span> (attempts: ${w.attempts})<br/>
-              <span class="sub" style="word-break:break-all;">Key: ${esc(w.idempotency_key)}</span>
-            </div>
-          `).join("")
+              <span class="sub" style="word-break:break-all;">Key: ${esc(w.idempotency_key)}</span>${errLine}${retryBtn}
+            </div>`;
+          }).join("")
         : `<div class="sub">No TMS writes yet.</div>`;
 
       const tBox = document.getElementById("timeline-box");
@@ -379,6 +388,34 @@
       const res = await (await fetch(`/api/ops/conversations/${encodeURIComponent(selectedId)}/remind`, { method: "POST" })).json();
       toast(res.message ? "Single reminder sent" : `Status: ${res.status} (escalated to ops)`);
       await refreshAll();
+    }
+
+    async function retryOneWrite(intentId) {
+      const res = await fetch(`/api/ops/writes/${encodeURIComponent(intentId)}/retry`, { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) {
+        toast(data.detail || "Retry failed");
+        return;
+      }
+      toast(data.ok ? `Write recovered: ${data.status}` : `Retry result: ${data.status} (${data.detail})`);
+      await refreshAll();
+    }
+
+    async function retryAllFailedWrites() {
+      const btn = document.getElementById("retryAllBtn");
+      btn.disabled = true; btn.textContent = "Retrying...";
+      try {
+        const res = await fetch("/api/ops/writes/retry-failed?limit=10", { method: "POST" });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Bulk retry failed");
+        const note = data.circuit_stopped ? " (stopped: TMS circuit open)" : "";
+        toast(`Retried ${data.attempted}: ${data.succeeded} recovered${note}`);
+        await refreshAll();
+      } catch (err) {
+        toast(err.message);
+      } finally {
+        btn.disabled = false; btn.textContent = "Retry Failed Writes";
+      }
     }
 
     async function syncFromTMS() {

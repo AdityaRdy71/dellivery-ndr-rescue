@@ -14,6 +14,7 @@ from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
 from app.agent import (
+    execute_tms_write,
     handle_customer_message,
     send_reminder_or_escalate,
     start_conversation,
@@ -267,6 +268,7 @@ def get_conversation_detail(
         ],
         "write_intents": [
             {
+                "id": w.id,
                 "action": w.action,
                 "status": w.status,
                 "attempts": w.attempts,
@@ -354,6 +356,138 @@ def trigger_reminder(
         "reminder_sent": conv.reminder_sent,
         "message": reminder_text,
     }
+
+
+_RETRYABLE_INTENT_STATUSES = ("RETRY_PENDING", "FAILED")
+_ACTION_OUTCOME_MAP = {
+    "reattempt": "reattempt",
+    "address": "address_update",
+    "payment-mode": "prepaid",
+    "rto": "rto",
+    "opt-out": "opt_out",
+}
+
+
+async def _retry_single_intent(
+    request: Request,
+    db: Session,
+    intent: WriteIntent,
+    *,
+    force_probe: bool = False,
+) -> dict[str, Any]:
+    if intent.status in ("CONFIRMED", "RECONCILED"):
+        return {"id": intent.id, "awb": intent.awb, "ok": True, "status": intent.status, "detail": "already_done"}
+    if intent.status not in _RETRYABLE_INTENT_STATUSES:
+        return {"id": intent.id, "awb": intent.awb, "ok": False, "status": intent.status, "detail": "not_retryable"}
+
+    conv = db.get(Conversation, intent.conversation_id) if intent.conversation_id else None
+    if not conv:
+        conv = db.scalar(
+            select(Conversation).where(Conversation.awb == intent.awb).order_by(Conversation.created_at.desc())
+        )
+    if not conv:
+        raise HTTPException(status_code=404, detail=f"No conversation found for AWB {intent.awb}")
+
+    api_key = _active_api_key(request, conv)
+    tms: DelliveryTMSClient = request.app.state.tms
+    if force_probe:
+        tms.reset_circuit_breaker()
+
+    ok, detail = await execute_tms_write(
+        db, tms, conv, api_key, intent.action, intent.payload or {}
+    )
+    db.refresh(intent)
+    if ok and conv.outcome == "escalated_tms_error" and intent.action in _ACTION_OUTCOME_MAP:
+        conv.status = "opted_out" if intent.action == "opt-out" else "resolved"
+        conv.outcome = _ACTION_OUTCOME_MAP[intent.action]
+        conv.resolved_at = utcnow()
+        conv.updated_at = utcnow()
+        db.commit()
+    elif ok and intent.action == "opt-out":
+        add_timeline_event(
+            db,
+            awb=conv.awb,
+            conversation_id=conv.id,
+            event_type="OPT_OUT_RECONCILED",
+            detail="Delayed STOP opt-out successfully synced to TMS on retry.",
+        )
+        db.commit()
+
+    return {
+        "id": intent.id,
+        "awb": intent.awb,
+        "action": intent.action,
+        "ok": ok,
+        "status": intent.status,
+        "attempts": intent.attempts,
+        "detail": detail,
+    }
+
+
+@router.get("/api/ops/writes/status")
+def get_writes_status(
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    tms: DelliveryTMSClient = request.app.state.tms
+    pending = list(
+        db.scalars(
+            select(WriteIntent).where(WriteIntent.status.in_(_RETRYABLE_INTENT_STATUSES))
+        ).all()
+    )
+    return {
+        "tms_circuit": tms.circuit_status(),
+        "retryable_count": len(pending),
+        "retry_pending_count": sum(1 for w in pending if w.status == "RETRY_PENDING"),
+        "failed_count": sum(1 for w in pending if w.status == "FAILED"),
+    }
+
+
+@router.post("/api/ops/writes/retry-failed")
+async def retry_failed_writes(
+    request: Request,
+    limit: int = Query(default=10, ge=1, le=25),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    tms: DelliveryTMSClient = request.app.state.tms
+    intents = list(
+        db.scalars(
+            select(WriteIntent)
+            .where(WriteIntent.status.in_(_RETRYABLE_INTENT_STATUSES))
+            .order_by(WriteIntent.updated_at.asc())
+            .limit(limit)
+        ).all()
+    )
+    results: list[dict[str, Any]] = []
+    circuit_stopped = False
+    for intent in intents:
+        if tms.circuit_status()["open"]:
+            circuit_stopped = True
+            break
+        results.append(await _retry_single_intent(request, db, intent, force_probe=False))
+        if tms.circuit_status()["open"]:
+            circuit_stopped = True
+            break
+    return {
+        "attempted": len(results),
+        "succeeded": sum(1 for r in results if r["ok"]),
+        "circuit_stopped": circuit_stopped,
+        "tms_circuit": tms.circuit_status(),
+        "results": results,
+    }
+
+
+@router.post("/api/ops/writes/{intent_id}/retry")
+async def retry_one_write(
+    intent_id: int,
+    request: Request,
+    force: bool = Query(default=True),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    intent = db.get(WriteIntent, intent_id)
+    if not intent:
+        raise HTTPException(status_code=404, detail="WriteIntent not found")
+    return await _retry_single_intent(request, db, intent, force_probe=force)
 
 
 @router.get("/api/ops/metrics")

@@ -8,6 +8,7 @@ import re
 import time
 from collections import deque
 import uuid
+import weakref
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Literal, Protocol
@@ -34,6 +35,7 @@ from app.safety import (
     SAFE_NO_PROMISE_FALLBACK,
     enforce_no_promise,
     is_abusive,
+    is_fake_attempt_report,
     is_opt_out,
     mask_for_logs,
     mask_pii_for_llm,
@@ -48,6 +50,27 @@ from app.tms_client import (
 )
 
 logger = logging.getLogger(__name__)
+
+_LOOP_CONV_LOCKS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, asyncio.Lock]] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _get_conv_lock(conv_id: str) -> asyncio.Lock:
+    loop = asyncio.get_running_loop()
+    locks = _LOOP_CONV_LOCKS.setdefault(loop, {})
+    lock = locks.get(conv_id)
+    if lock is None:
+        if len(locks) > 4096:
+            idle_keys = [k for k, v in locks.items() if not v.locked()]
+            for k in idle_keys[:2048]:
+                locks.pop(k, None)
+        lock = asyncio.Lock()
+        locks[conv_id] = lock
+    return lock
+
+
+_TERMINAL_EXTERNAL_STATUSES = {"DELIVERED", "CANCELLED", "RTO_DELIVERED"}
 
 Language = Literal["en", "hinglish", "hi", "ta"]
 Intent = Literal[
@@ -671,6 +694,20 @@ async def execute_tms_write(
                 )
                 db.commit()
                 return True, "RECONCILED"
+            ext_status = str(shipment.get("status", "")).upper()
+            if action != "opt-out" and ext_status in _TERMINAL_EXTERNAL_STATUSES:
+                intent.status = "SKIPPED_TERMINAL"
+                intent.last_error = f"Shipment already {ext_status} in TMS"
+                add_timeline_event(
+                    db,
+                    awb=conv.awb,
+                    conversation_id=conv.id,
+                    event_type="TMS_WRITE_SKIPPED_TERMINAL",
+                    detail=f"Skipped {action} retry because shipment is already {ext_status} in TMS.",
+                    meta={"action": action, "idempotency_key": idem_key, "external_status": ext_status},
+                )
+                db.commit()
+                return False, f"ALREADY_{ext_status}"
         except TMSError:
             pass
 
@@ -731,10 +768,17 @@ async def execute_tms_write(
         return True, "CONFIRMED"
 
     except Exception as exc:
+        raw_err = str(exc)
+        if isinstance(exc, TMSError) and exc.body:
+            body_snippet = " ".join(str(exc.body).split())[:200]
+            raw_err = f"{raw_err} | body={body_snippet}"
         err_msg = mask_for_logs(
-            str(exc),
+            raw_err,
             known_phone=conv.customer_phone,
             known_address=(conv.original_address or {}).get("line1"),
+        )
+        is_retryable_failure = isinstance(exc, TMSError) and (
+            exc.status_code is None or exc.status_code == 429 or exc.status_code >= 500
         )
         # Lost-response reconciliation: check whether the write committed despite the error.
         try:
@@ -755,7 +799,7 @@ async def execute_tms_write(
         except Exception:
             pass
 
-        intent.status = "FAILED"
+        intent.status = "RETRY_PENDING" if is_retryable_failure else "FAILED"
         intent.last_error = err_msg
         add_timeline_event(
             db,
@@ -844,6 +888,16 @@ def _done_message(action: str, lang: str) -> str:
             "ta": "புரிந்தது. இந்த ஆர்டருக்கான ரிட்டர்ன் (RTO) உறுதி செய்யப்பட்டுள்ளது.",
         }.get(lang, "Return (RTO) confirmed.")
     return "Done!"
+
+
+def _already_terminal_message(detail: str, lang: str) -> str:
+    state = detail.removeprefix("ALREADY_").lower()
+    return {
+        "en": f"Good news/update: our system shows this shipment is already {state}. I have flagged it for our ops team to close cleanly.",
+        "hinglish": f"Update: hamare system mein yeh shipment pehle hi {state} dikha raha hai. Maine ise ops team ko verify karne ke liye bhej diya hai.",
+        "hi": f"अपडेट: हमारे सिस्टम में यह शिपमेंट पहले ही {state} दिख रहा है। मैंने इसे जांच के लिए ऑप्स टीम को भेज दिया है।",
+        "ta": f"அப்டேட்: எங்கள் சிஸ்டத்தில் இந்த ஆர்டர் ஏற்கனவே {state} நிலையில் உள்ளது. சரிபார்க்க எங்கள் குழுவிற்கு அனுப்பியுள்ளேன்.",
+    }.get(lang, f"This shipment is already {state} in our system; flagged for ops review.")
 
 
 def _escalated_write_message(lang: str) -> str:
@@ -975,6 +1029,10 @@ async def _commit_pending_action(
         conv.outcome = outcome_map.get(action, action)
         conv.resolved_at = utcnow()
         reply = _done_message(action, conv.language)
+    elif detail.startswith("ALREADY_"):
+        conv.status = "escalated"
+        conv.outcome = "external_state_changed"
+        reply = _already_terminal_message(detail, conv.language)
     else:
         conv.status = "escalated"
         conv.outcome = "escalated_tms_error"
@@ -996,6 +1054,30 @@ async def handle_customer_message(
     api_key: str,
     now_utc: datetime | None = None,
 ) -> list[str]:
+    async with _get_conv_lock(conv.id):
+        return await _handle_customer_message_locked(
+            db,
+            conv,
+            text,
+            tms=tms,
+            llm=llm,
+            settings=settings,
+            api_key=api_key,
+            now_utc=now_utc,
+        )
+
+
+async def _handle_customer_message_locked(
+    db: Session,
+    conv: Conversation,
+    text: str,
+    *,
+    tms: DelliveryTMSClient,
+    llm: LLMClientProtocol,
+    settings: Settings,
+    api_key: str,
+    now_utc: datetime | None = None,
+) -> list[str]:
     incoming = (text or "").strip()
     if not incoming:
         return []
@@ -1004,7 +1086,7 @@ async def handle_customer_message(
     _, pii_flags = mask_pii_for_llm(
         incoming, known_phone=conv.customer_phone, known_address=saved_addr
     )
-    _save_message(db, conv, "customer", incoming, safety_flags=pii_flags or None)
+    customer_msg = _save_message(db, conv, "customer", incoming, safety_flags=pii_flags or None)
 
     # Stay silent after opt-out, polite closure on abuse, or during human takeover.
     if conv.opted_out or conv.status == "closed_politely" or conv.human_takeover:
@@ -1078,7 +1160,20 @@ async def handle_customer_message(
         db.commit()
         return [reply]
 
-    # 4. Call LLM with PII-masked conversation history.
+    fake_attempt = is_fake_attempt_report(incoming)
+    if fake_attempt:
+        if "fake_attempt_dispute" not in pii_flags:
+            pii_flags.append("fake_attempt_dispute")
+        customer_msg.safety_flags = list(pii_flags)
+        add_timeline_event(
+            db,
+            awb=conv.awb,
+            conversation_id=conv.id,
+            event_type="FAKE_ATTEMPT_DISPUTE",
+            detail="Customer reported no delivery attempt or call received; flagged for hub review.",
+            meta={"reason_code": conv.reason_code, "language": conv.language},
+        )
+
     history = list(
         db.scalars(
             select(Message)
@@ -1088,8 +1183,26 @@ async def handle_customer_message(
     )
     system_prompt = _build_system_prompt(conv, brand_cfg, now_utc)
     user_prompt = _build_user_prompt(history, conv)
+    if fake_attempt:
+        user_prompt += (
+            "\n\n[OPS NOTE]: Customer reported no delivery attempt or call was received. "
+            "Briefly acknowledge the inconvenience without blaming the customer, do NOT promise "
+            "compensation/discounts/refunds, and help schedule a preferred slot or updated landmark."
+        )
 
+    db.commit()
     llm_res = await llm.decide(system_prompt, user_prompt)
+    db.refresh(conv)
+    if conv.opted_out or conv.status == "closed_politely" or conv.human_takeover:
+        add_timeline_event(
+            db,
+            awb=conv.awb,
+            conversation_id=conv.id,
+            event_type="STALE_LLM_REPLY_DROPPED",
+            detail="Dropped late LLM reply because conversation state changed during generation (takeover / opt-out / closed).",
+        )
+        db.commit()
+        return []
     dec = llm_res.decision
     cost_inr = settings.estimate_cost_inr(llm_res.prompt_tokens, llm_res.completion_tokens)
     flags = list(pii_flags)

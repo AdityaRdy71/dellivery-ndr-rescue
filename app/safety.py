@@ -13,12 +13,24 @@ _OPT_OUT_EXACT_RE = re.compile(
 )
 
 _OPT_OUT_PHRASE_RE = re.compile(
-    r"\b(?:unsubscribe|opt[\s\-]*out|stop\s+(?:messaging|texting|sending|contacting|whatsapp)|"
-    r"do\s+not\s+(?:message|text|contact)|don'?t\s+(?:message|text|contact))\b",
+    r"(?:\b(?:unsubscribe|opt[\s\-]*out|stop\s+(?:messaging|texting|sending|contacting|whatsapp)|"
+    r"do\s+not\s+(?:message|text|contact)|don'?t\s+(?:message|text|contact)|"
+    r"(?:msg|message|messages|whatsapp|call)\s+mat\s+(?:bhejo|bhejiye|karo|kijiye)|"
+    r"(?:msg|message|messages|whatsapp|call)\s+band\s+karo|"
+    r"disturb\s+mat\s+karo|pareshan\s+mat\s+karo)\b|"
+    r"(?:मैसेज\s*मत\s*भेजो|संदेश\s*मत\s*भेजो|परेशान\s*मत\s*करो|मैसेज\s*बंद\s*करो)|"
+    r"(?:மெசேஜ்\s*அனுப்பாதீங்க|செய்தி\s*அனுப்பாதீங்க|தொடர்பு\s*கொள்ள\s*வேண்டாம்|தொந்தரவு\s*செய்யாதீர்கள்))",
     re.IGNORECASE,
 )
 
-_PHONE_RE = re.compile(r"(?<!\d)(?:\+?91[\s\-]?)?[6-9]\d{4}[\s\-]?\d{5}(?!\d)")
+_PHONE_RE = re.compile(
+    r"(?<!\d)(?:\+?91[\s\-.]?)?"
+    r"(?:[6-9]\d{9}"
+    r"|[6-9]\d{4}[\s\-.]\d{5}"
+    r"|[6-9]\d{2}[\s\-.]\d{3}[\s\-.]\d{4}"
+    r"|[6-9]\d{3}[\s\-.]\d{3}[\s\-.]\d{3}"
+    r"|[6-9]\d(?:[\s\-.]\d{2}){4})(?!\d)"
+)
 _EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b")
 _ADDRESS_PHRASE_RE = re.compile(
     r"\b(?:flat|house|h\.?\s*no\.?|door|plot|apt|apartment|sector|block|phase|lane|gali|"
@@ -28,10 +40,16 @@ _ADDRESS_PHRASE_RE = re.compile(
 
 _BANNED_PROMISE_RE = re.compile(
     r"(?:\b(?:refunds?|discounts?|cash\s*back|coupons?|vouchers?|waive(?:d|r)?|"
-    r"price\s*drop|money\s*back|free\s*(?:delivery|shipping)|muft|\d{1,2}\s*%\s*off|"
+    r"price\s*drop|money\s*back|free\s*(?:delivery|shipping|mein)|muft|"
+    r"extra\s+off|store\s+credit|gift\s+card|compensation|"
+    r"\d{1,2}\s*%\s*off|"
+    r"flat\s*(?:rs\.?\s*)?\d+\s*(?:rs\.?|rupees|%|off)|"
+    r"rs\.?\s*\d+\s*(?:off|discount|cashback|waive)|"
     r"chhoot|paise\s*wapas)\b|"
-    r"(?:रिफंड|छूट|मुफ़्त|मुफ्त|फ्री\s*डिलीवरी|पैसे\s*वापस|कूपन|कैशबैक)|"
-    r"(?:தள்ளுபடி|பணம்\s*திரும்ப|இலவச|கூப்பன்))",
+    r"₹\s*\d+\s*(?:off|discount|cashback|waive)|"
+    r"flat\s*₹\s*\d+\s*(?:off|discount|cashback)?|"
+    r"(?:रिफंड|छूट|मुफ़्त|मुफ्त|फ्री\s*डिलीवरी|पैसे\s*वापस|कूपन|कैशबैक|कैश\s*बैक)|"
+    r"(?:தள்ளுபடி|பணம்\s*திரும்ப|பணம்\s*திருப்பி|இலவச|இலவசமாக|கூப்பன்))",
     re.IGNORECASE,
 )
 
@@ -49,6 +67,23 @@ _ABUSE_RE = re.compile(
     r"asshole|bakwas|bewakoof|chutiya|harami)\b|"
     r"(?:बकवास|बेवकूफ|बेवकूफ़|मूर्ख|चूतिया)|"
     r"(?:மடையன்|முட்டாள்|ஏமாற்று))",
+    re.IGNORECASE,
+)
+
+_FAKE_ATTEMPT_RE = re.compile(
+    r"(?:\b(?:no\s+one\s+(?:came|called|visited|reached)|"
+    r"nobody\s+(?:came|called|visited)|"
+    r"(?:rider|delivery\s*(?:boy|guy|person|agent)?)\s+(?:never|didn'?t|did\s+not)\s+(?:come|call|visit|attempt)|"
+    r"never\s+(?:came|called|attempted|visited)|"
+    r"no\s+(?:call|attempt)\s+(?:received|made)|"
+    r"fake\s+attempt|"
+    r"koi\s+(?:bhi\s+)?(?:nahi|nahin|nhi)\s+aaya|"
+    r"(?:rider|delivery\s*(?:boy|wala)?)\s+(?:nahi|nahin|nhi)\s+aaya|"
+    r"(?:call|phone)\s+(?:hi\s+)?(?:nahi|nahin|nhi)\s+aaya|"
+    r"bina\s+(?:aaye|call\s+kiye))\b|"
+    r"(?:कोई\s*(?:भी\s*)?नहीं\s*आया|कॉल\s*(?:ही\s*)?नहीं\s*आया|राइडर\s*नहीं\s*आया|"
+    r"डिलीवरी\s*वाला\s*नहीं\s*आया|बिना\s*आए|बिना\s*कॉल\s*किए)|"
+    r"(?:யாரும்\s*வரவில்லை|யாரும்\s*அழைக்கவில்லை|போன்\s*வரவில்லை|கால்\s*வரவில்லை|ரைடர்\s*வரவில்லை))",
     re.IGNORECASE,
 )
 
@@ -109,6 +144,10 @@ def is_opt_out(text: str) -> bool:
 
 def is_abusive(text: str) -> bool:
     return bool(_ABUSE_RE.search(text or ""))
+
+
+def is_fake_attempt_report(text: str) -> bool:
+    return bool(_FAKE_ATTEMPT_RE.search(text or ""))
 
 
 def mask_pii_for_llm(

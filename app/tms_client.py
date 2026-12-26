@@ -82,11 +82,17 @@ class DelliveryTMSClient:
         max_retries: int = 4,
         base_backoff: float = 0.6,
         max_requests_per_min: int = 28,
+        cb_failure_threshold: int = 4,
+        cb_recovery_seconds: float = 60.0,
         transport: httpx.AsyncBaseTransport | None = None,
     ):
         self.base_url = base_url.rstrip("/")
         self.max_retries = max_retries
         self.base_backoff = base_backoff
+        self.cb_failure_threshold = max(cb_failure_threshold, 1)
+        self.cb_recovery_seconds = max(cb_recovery_seconds, 1.0)
+        self._write_failures = 0
+        self._circuit_open_until = 0.0
         self._limiter = _PerKeyRateLimiter(max_requests=max_requests_per_min, window_seconds=60.0)
         self._client = httpx.AsyncClient(
             base_url=self.base_url,
@@ -111,6 +117,28 @@ class DelliveryTMSClient:
                 pass
         return self._backoff_delay(attempt)
 
+    def circuit_status(self) -> dict[str, Any]:
+        remaining = max(self._circuit_open_until - time.monotonic(), 0.0)
+        return {
+            "open": remaining > 0.0,
+            "consecutive_failures": self._write_failures,
+            "threshold": self.cb_failure_threshold,
+            "retry_in_seconds": round(remaining, 1),
+        }
+
+    def reset_circuit_breaker(self) -> None:
+        self._write_failures = 0
+        self._circuit_open_until = 0.0
+
+    def _record_write_success(self) -> None:
+        self._write_failures = 0
+        self._circuit_open_until = 0.0
+
+    def _record_write_outage(self) -> None:
+        self._write_failures += 1
+        if self._write_failures >= self.cb_failure_threshold:
+            self._circuit_open_until = time.monotonic() + self.cb_recovery_seconds
+
     def _backoff_delay(self, attempt: int) -> float:
         return min(self.base_backoff * (2 ** attempt) + random.uniform(0.01, 0.08), 20.0)
 
@@ -130,6 +158,16 @@ class DelliveryTMSClient:
         if idempotency_key:
             headers["Idempotency-Key"] = idempotency_key
 
+        is_shipment_write = method.upper() == "POST" and path.startswith("/v1/shipments/")
+        if is_shipment_write:
+            remaining = self._circuit_open_until - time.monotonic()
+            if remaining > 0.0:
+                raise TMSError(
+                    f"TMS write circuit breaker open (retry in {remaining:.0f}s)",
+                    status_code=503,
+                    body="circuit_open",
+                )
+
         rate_key = api_key or "__anonymous__"
         last_exc: Exception | None = None
 
@@ -146,6 +184,8 @@ class DelliveryTMSClient:
             except (httpx.TimeoutException, httpx.TransportError) as exc:
                 last_exc = exc
                 if attempt == self.max_retries:
+                    if is_shipment_write:
+                        self._record_write_outage()
                     raise TMSError(
                         f"TMS transport error after {self.max_retries + 1} attempts: {exc}"
                     ) from exc
@@ -160,6 +200,8 @@ class DelliveryTMSClient:
 
             if 500 <= resp.status_code < 600:
                 if attempt == self.max_retries:
+                    if is_shipment_write:
+                        self._record_write_outage()
                     raise TMSError(f"TMS server error ({resp.status_code})", resp.status_code, resp.text)
                 await asyncio.sleep(self._backoff_delay(attempt))
                 continue
@@ -167,6 +209,8 @@ class DelliveryTMSClient:
             if resp.status_code >= 400:
                 raise TMSError(f"TMS client error ({resp.status_code})", resp.status_code, resp.text)
 
+            if is_shipment_write:
+                self._record_write_success()
             if not resp.content:
                 return {}
             return resp.json()
